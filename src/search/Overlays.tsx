@@ -95,11 +95,8 @@ export function ContextMenu({ doc, x, y, query, onRefine, onAct, onClose }: Menu
   )
 }
 
-const PHASE: Record<string, string> = {
-  liste: 'Ordner',
-  text: 'Texte',
-  anhang: 'Anhänge',
-}
+/** In diesen Phasen liest ein Konto; den Fortschritt je Konto zeigt «Abgleich im Einzelnen» */
+const READING = new Set(['liste', 'text', 'anhang'])
 
 interface BarProps {
   status: Status | null
@@ -111,7 +108,7 @@ interface BarProps {
 }
 
 export function StatusBar({ status, settings, toast, onPause, onDetail }: BarProps) {
-  const busy = (status?.accounts ?? []).filter((account) => PHASE[account.phase])
+  const isReading = (status?.accounts ?? []).some((account) => READING.has(account.phase))
   const failed = (status?.accounts ?? []).filter((account) => account.phase === 'fehler')
   const counts = status?.counts
   const state = status?.state ?? 'laden'
@@ -148,23 +145,12 @@ export function StatusBar({ status, settings, toast, onPause, onDetail }: BarPro
         <Icon name="right" cls="dim" />
       </button>
       <span class="progress cut">
-        {busy.map((account) => (
-          <span
-            key={account.id}
-            title={`${account.name}: ${PHASE[account.phase]} werden eingelesen`}
-          >
-            {account.name} <progress value={account.done} max={Math.max(1, account.total)} />{' '}
-            <span class="dim">
-              {formatCount(account.done)} von {formatCount(account.total)} {PHASE[account.phase]}
-            </span>
-          </span>
-        ))}
         {failed.map((account) => (
           <span key={account.id} class="warn" title={account.note}>
             {account.name}: nicht erreichbar
           </span>
         ))}
-        {!busy.length && status && status.textMissing > 0 && state !== 'bereit' ? (
+        {!isReading && status && status.textMissing > 0 && state !== 'bereit' ? (
           <span class="dim">Text von {formatCount(status.textMissing)} Mails steht noch aus</span>
         ) : null}
         {status?.failed ? (

@@ -1,20 +1,11 @@
-// Die Fenster über der Suche: Einstellungen aller Linus-Add-ins, der Abgleich im Einzelnen und
-// das Befehlsmenü.
+// Die Fenster über der Suche: der Abgleich im Einzelnen und das Befehlsmenü. Der Dialog
+// «Einstellungen» steht in `Settings.tsx`.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import changelog from '../changelog.json'
 import { type CommandHit, filterCommands } from '../core/commands/filter'
-import { DEFAULT_MARK } from '../core/settings/colors'
-import type { SettingField } from '../core/settings/conversation'
 import type { LogEntry } from '../core/sync-log'
-import type {
-  AccountStatus,
-  CommandGroup,
-  Settings,
-  SettingsGroup,
-  Status,
-} from '../shared/protocol'
-import { type Client, runtime } from '../ui/client'
+import type { AccountStatus, CommandGroup, Settings, Status } from '../shared/protocol'
+import type { Client } from '../ui/client'
 import { formatCount, formatTime, Icon, Kbd } from '../ui/parts'
 
 interface ShellProps {
@@ -54,239 +45,6 @@ function Shell({ title, cls = '', onClose, children }: ShellProps) {
         {children}
       </div>
     </>
-  )
-}
-
-// ---------- Einstellungen ----------
-
-const THIRD_PARTY = [
-  ['pdf.js', 'Apache-2.0', 'liest den Text aus PDF-Anhängen'],
-  ['Preact', 'MIT', 'zeichnet die Oberfläche'],
-]
-
-/** Was das Farbfeld zeigt, solange keine eigene Farbe gewählt ist */
-const COLOR_PREVIEW: Record<string, string> = { markColor: DEFAULT_MARK, offColor: '#5a616c' }
-
-function Field({
-  field,
-  onChange,
-}: {
-  field: SettingField
-  onChange: (value: string | boolean) => void
-}) {
-  const hint = field.hint ? <span class="hint dim">{field.hint}</span> : null
-  if (field.kind === 'check') {
-    return (
-      <div class="field">
-        <label>
-          <input
-            type="checkbox"
-            checked={field.value}
-            disabled={field.disabled}
-            onChange={(event) => onChange(event.currentTarget.checked)}
-          />
-          {field.label}
-        </label>
-        {hint}
-      </div>
-    )
-  }
-  if (field.kind === 'select') {
-    return (
-      <div class="field">
-        <label>
-          <span class="grow">{field.label}</span>
-          <select
-            value={field.value}
-            disabled={field.disabled}
-            onChange={(event) => onChange(event.currentTarget.value)}
-          >
-            {field.options.map((option) => (
-              <option value={option.value} key={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {hint}
-      </div>
-    )
-  }
-  return (
-    <div class="field">
-      <label>
-        <span class="grow">{field.label}</span>
-        <input
-          type="color"
-          value={field.value || COLOR_PREVIEW[field.key] || '#888888'}
-          disabled={field.disabled}
-          onChange={(event) => onChange(event.currentTarget.value)}
-        />
-        <button
-          type="button"
-          title="Die vorgegebene Farbe wiederherstellen"
-          disabled={!field.value || field.disabled}
-          onClick={() => onChange('')}
-        >
-          Vorgabe
-        </button>
-      </label>
-      {hint}
-    </div>
-  )
-}
-
-interface SettingsProps {
-  client: Client
-  status: Status | null
-  onSync: () => void
-  onClose: () => void
-}
-
-export function SettingsDialog({ client, status, onSync, onClose }: SettingsProps) {
-  const [groups, setGroups] = useState<SettingsGroup[] | null>(null)
-  const [tab, setTab] = useState(0)
-  const [isSure, setSure] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  // Auch wenn ein anderes Linus-Add-in die eigenen Einstellungen ändert, stimmt der Dialog
-  useEffect(() => {
-    const load = () => void client.call('allSettings', null).then(setGroups)
-    load()
-    return client.onPush((push) => {
-      if (push.push === 'settings') load()
-    })
-  }, [client])
-
-  const group = groups?.[Math.min(tab, groups.length - 1)]
-  const change = (key: string, value: string | boolean) => {
-    if (!group) return
-    void client.call('changeSetting', { addonId: group.addonId, key, value }).then((next) => {
-      if (!next) return
-      setGroups((old) => old?.map((each) => (each.addonId === next.addonId ? next : each)) ?? null)
-    })
-  }
-
-  return (
-    <Shell title="Einstellungen" cls="settings" onClose={onClose}>
-      <div class="tabs" role="tablist" aria-label="Add-in">
-        {(groups ?? []).map((each, i) => (
-          <button
-            type="button"
-            role="tab"
-            class="flat"
-            key={each.addonId ?? 'eigen'}
-            aria-selected={each === group}
-            onClick={() => setTab(i)}
-          >
-            {each.name}
-          </button>
-        ))}
-      </div>
-      <div class="content" ref={ref} role="tabpanel">
-        {groups === null ? <p class="dim">Einstellungen werden geladen …</p> : null}
-        {(group?.sections ?? []).map((section) => (
-          <section key={section.id} data-section={section.id}>
-            <h3>{section.title}</h3>
-            {section.fields.map((field) => (
-              <Field field={field} key={field.key} onChange={(value) => change(field.key, value)} />
-            ))}
-          </section>
-        ))}
-        {group && group.addonId !== null ? (
-          <p class="dim small">
-            Diese Einstellungen gehören zu {group.name} und werden dort gespeichert.
-          </p>
-        ) : null}
-        {groups && groups.length === 1 ? (
-          <p class="dim small">
-            Sind Linus-Mail, Linus-Kalender oder Linus-Mail-Viewer installiert, stehen ihre
-            Einstellungen hier als weitere Laschen.
-          </p>
-        ) : null}
-        {group?.addonId === null ? (
-          <>
-            <h3>Suchverzeichnis</h3>
-            <p class="dim">
-              {status
-                ? `${formatCount(status.counts.mail)} Mails, ${formatCount(status.counts.anhang)} Anhänge, ${formatCount(status.counts.termin)} Termine, ${formatCount(status.counts.aufgabe)} Aufgaben, ${formatCount(status.counts.kontakt)} Kontakte. Alles bleibt auf diesem Gerät.`
-                : ''}
-            </p>
-            <p class="buttons">
-              <button
-                type="button"
-                title="Vergleicht das Verzeichnis jetzt mit Thunderbird und holt Fehlendes nach."
-                onClick={() => void client.call('control', { what: 'sync' })}
-              >
-                <Icon name="sync" /> Jetzt abgleichen
-              </button>
-              <button
-                type="button"
-                title="Zeigt je Konto, woran der Abgleich gerade liest, und das Protokoll"
-                onClick={onSync}
-              >
-                <Icon name="list" /> Abgleich im Einzelnen …
-              </button>
-              {isSure ? (
-                <button
-                  type="button"
-                  class="main"
-                  onClick={() => {
-                    setSure(false)
-                    void client.call('control', { what: 'rebuild' })
-                  }}
-                >
-                  Wirklich neu aufbauen
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  title="Verwirft das Verzeichnis und liest alles neu ein. Das dauert je nach Menge der Mails."
-                  onClick={() => setSure(true)}
-                >
-                  Neu aufbauen …
-                </button>
-              )}
-            </p>
-            <h3>Über Linus-Suche</h3>
-            <p>
-              Version {runtime.getManifest().version} · Copyright (C) 2026 Li.O. · GPL-3.0-or-later
-            </p>
-            <p class="dim">
-              Based on Linus-Suche, Copyright (C) 2026 Li.O.,
-              https://github.com/lod911/thunderbird-search-addin. Enthält Teile aus
-              Linus-Mail-Viewer: Based on Linus-Mail-Viewer, Copyright (C) 2026 Li.O.,
-              https://github.com/lod911/thunderbird-mail-viewer-addin.
-            </p>
-            <details>
-              <summary>Was ist neu</summary>
-              {changelog.map((entry) => (
-                <div key={entry.version}>
-                  <b>
-                    {entry.version} · {entry.date}
-                  </b>
-                  <ul>
-                    {entry.changes.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </details>
-            <details>
-              <summary>Fremde Bausteine</summary>
-              <ul>
-                {THIRD_PARTY.map(([name, license, use]) => (
-                  <li key={name}>
-                    {name} ({license}): {use}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </>
-        ) : null}
-      </div>
-    </Shell>
   )
 }
 
@@ -393,51 +151,54 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
           </button>
         </p>
         <h3>Konten</h3>
-        <table class="accounts">
-          <thead>
-            <tr>
-              <th>Konto</th>
-              <th>Stand</th>
-              <th class="num">Fortschritt</th>
-              <th>Gerade</th>
-              <th class="num" title="Mails und Anhänge, die sich nicht lesen liessen">
-                Nicht lesbar
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {accounts.map((account) => (
-              <tr key={account.id} class={account.phase === 'fehler' ? 'warn' : ''}>
-                <td>{account.name}</td>
-                <td>{PHASE_TEXT[account.phase]}</td>
-                <td class="num">
-                  {account.total
-                    ? `${formatCount(account.done)} von ${formatCount(account.total)}`
-                    : `${formatCount(account.mails)} Mails`}
-                </td>
-                <td class="now">
-                  {account.current ? (
-                    <>
-                      {account.current}{' '}
-                      <span class={now - account.since > 15_000 ? 'warn' : 'dim'}>
-                        seit {seconds(now - account.since)}
-                      </span>
-                    </>
-                  ) : null}
-                  {account.note ? <div class="warn">{account.note}</div> : null}
-                </td>
-                <td class="num">{account.failed ? formatCount(account.failed) : ''}</td>
-              </tr>
-            ))}
-            {accounts.length ? null : (
+        {/* Feste Höhe: Wird «Gerade» mehrzeilig, bleibt das Protokoll darunter an seinem Platz */}
+        <div class="accounts-box">
+          <table class="accounts">
+            <thead>
               <tr>
-                <td colSpan={5} class="dim">
-                  Noch kein Konto eingelesen.
-                </td>
+                <th>Konto</th>
+                <th>Stand</th>
+                <th class="num">Fortschritt</th>
+                <th>Gerade</th>
+                <th class="num" title="Mails und Anhänge, die sich nicht lesen liessen">
+                  Nicht lesbar
+                </th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {accounts.map((account) => (
+                <tr key={account.id} class={account.phase === 'fehler' ? 'warn' : ''}>
+                  <td>{account.name}</td>
+                  <td>{PHASE_TEXT[account.phase]}</td>
+                  <td class="num">
+                    {account.total
+                      ? `${formatCount(account.done)} von ${formatCount(account.total)}`
+                      : `${formatCount(account.mails)} Mails`}
+                  </td>
+                  <td class="now">
+                    {account.current ? (
+                      <>
+                        {account.current}{' '}
+                        <span class={now - account.since > 15_000 ? 'warn' : 'dim'}>
+                          seit {seconds(now - account.since)}
+                        </span>
+                      </>
+                    ) : null}
+                    {account.note ? <div class="warn">{account.note}</div> : null}
+                  </td>
+                  <td class="num">{account.failed ? formatCount(account.failed) : ''}</td>
+                </tr>
+              ))}
+              {accounts.length ? null : (
+                <tr>
+                  <td colSpan={5} class="dim">
+                    Noch kein Konto eingelesen.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <h3>Protokoll</h3>
         <p class="buttons">
           <label>

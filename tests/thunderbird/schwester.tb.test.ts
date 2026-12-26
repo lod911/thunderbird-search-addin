@@ -122,28 +122,29 @@ describe('Einstellungs-Gespräch: Linus-Suche antwortet', () => {
 })
 
 describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab', () => {
-  it('die Einstellungen des anderen Add-ins stehen als eigene Lasche da und lassen sich ändern', async () => {
+  it('die Einstellungen des anderen Add-ins stehen als eigene Gruppe in der Seitenleiste und lassen sich ändern', async () => {
     await client.waitForSearchTab()
     await client.click('.searchbar button[title="Einstellungen"]')
-    await client.waitForText('.dialog .tabs', 'Linus-Kalender')
-    expect(await client.texts('.dialog .tabs button')).toEqual(['Linus-Suche', 'Linus-Kalender'])
-    await client.click('.dialog .tabs button', 'Linus-Kalender')
-    await client.waitForText('.dialog label', 'Wochennummern zeigen')
+    await client.waitForText('.setd .tabs', 'Linus-Kalender')
+    expect(await client.texts('.setd .tabs button.grp')).toEqual(['Linus-Suche', 'Linus-Kalender'])
+    await client.click('.setd [role="tab"]', 'Ansicht')
+    await client.waitForText('.setd label', 'Wochennummern zeigen')
     await client.screenshot('60-einstellungen-geschwister.png')
-    await client.click('.dialog label', 'Wochennummern zeigen')
+    await client.click('.setd label', 'Wochennummern zeigen')
     await client.waitFor('angekommen', async () =>
       (await sisterTitle()).includes('"key":"weekNumbers","value":true'),
     )
     // Der Stand kommt vom anderen Add-in zurück: Nach dem Wiederöffnen steht der Haken noch
-    await client.click('.dialog button[aria-label="Schliessen"]')
+    await client.click('.setd button[aria-label="Schliessen"]')
     await client.click('.searchbar button[title="Einstellungen"]')
-    await client.click('.dialog .tabs button', 'Linus-Kalender')
+    await client.waitForText('.setd .tabs', 'Linus-Kalender')
+    await client.click('.setd [role="tab"]', 'Ansicht')
     await client.waitFor('Haken steht', () =>
       client.page<boolean>(
-        `return [...content.document.querySelectorAll('.dialog label')].some((label) => label.textContent.includes('Wochennummern') && label.querySelector('input').checked)`,
+        `return [...content.document.querySelectorAll('.setd label')].some((label) => label.textContent.includes('Wochennummern') && label.querySelector('input').checked)`,
       ),
     )
-    await client.click('.dialog button[aria-label="Schliessen"]')
+    await client.click('.setd button[aria-label="Schliessen"]')
   })
 
   it('das Befehlsmenü zeigt die Befehle aller Add-ins und führt den gewählten dort aus', async () => {

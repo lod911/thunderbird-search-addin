@@ -2,6 +2,7 @@
 // und Zeilen wie im eigenen Dialog «Einstellungen», als Felder, die ein anderes Linus-Add-in
 // zeichnen kann. Das Gegenstück prüft einen Wert, der von dort zurückkommt.
 import type { AccountInfo, Settings } from '../../shared/protocol'
+import { DEFAULT_MARK } from './colors'
 import { HEX_COLOR, type SettingField, type SettingSection } from './conversation'
 
 export interface DescribeContext {
@@ -27,8 +28,9 @@ function describe(settings: Settings, context: DescribeContext) {
     field: { key, label, kind: 'check', value: settings[key], ...(hint && { hint }) },
     apply: (value) => (typeof value === 'boolean' ? { ...settings, [key]: value } : null),
   })
-  const color = (key: Color, label: string, hint: string): Entry => ({
-    field: { key, label, hint, kind: 'color', value: settings[key] },
+  /** @param fallback Die Farbe, die ohne eigene Wahl gilt; das Farbfeld zeigt sie dann */
+  const color = (key: Color, label: string, hint: string, fallback?: string): Entry => ({
+    field: { key, label, hint, kind: 'color', value: settings[key], ...(fallback && { fallback }) },
     apply: (value) =>
       typeof value === 'string' && (value === '' || HEX_COLOR.test(value))
         ? { ...settings, [key]: value.toLowerCase() }
@@ -95,6 +97,7 @@ function describe(settings: Settings, context: DescribeContext) {
           'markColor',
           'Farbe der Fundstellen',
           'Hinterlegt gefundene Wörter in Liste und Vorschau.',
+          DEFAULT_MARK,
         ),
         color(
           'offColor',

@@ -1,5 +1,6 @@
 // Das Befehlsmenü (Strg+Umschalt+P) sucht in den Befehlen aller Linus-Add-ins: über den Titel,
 // die Stichwörter und den Namen des Add-ins.
+import { byTitle } from '../../linus-common/commands'
 import { fold, RANK, rank } from '../fuzzy'
 import type { LinusCommand } from './conversation'
 
@@ -20,15 +21,21 @@ export interface CommandHit {
 /** Der Titel zählt doppelt; ungefähre Treffer gelten nur dort */
 function scoreOf(hit: CommandHit, word: string): number {
   const title = rank(fold(hit.command.title), word)
-  const keyword = Math.max(0, ...hit.command.keywords.map((each) => rank(fold(each), word)))
+  const keyword = Math.max(0, ...(hit.command.keywords ?? []).map((each) => rank(fold(each), word)))
   const addon = rank(fold(hit.addon), word)
   return Math.max(title * 2, keyword >= RANK.contains ? keyword : 0, addon >= RANK.contains ? 1 : 0)
 }
 
-/** Alle Befehle, die zum Getippten passen, der beste zuerst; ohne Eingabe alle in ihrer Reihenfolge */
+/**
+ * Alle Befehle, die zum Getippten passen, der beste zuerst. Ohne Eingabe alle in einer Liste,
+ * alphabetisch nach dem Titel: die eigenen und die der anderen Linus-Add-ins gemischt.
+ */
 export function filterCommands(groups: readonly CommandSource[], typed: string): CommandHit[] {
-  const all = groups.flatMap(({ addonId, name, commands }) =>
-    commands.map((command): CommandHit => ({ addonId, addon: name, command })),
+  const all = byTitle(
+    groups.flatMap(({ addonId, name, commands }) =>
+      commands.map((command): CommandHit => ({ addonId, addon: name, command })),
+    ),
+    (hit) => hit.command.title,
   )
   const words = fold(typed).split(/\s+/).filter(Boolean)
   if (!words.length) return all

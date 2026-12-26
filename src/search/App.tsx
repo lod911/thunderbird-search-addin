@@ -8,12 +8,13 @@ import type { Detail, RowData, SearchResult, Settings, Status } from '../shared/
 import type { Client } from '../ui/client'
 import { applyColors } from '../ui/colors'
 import { formatCount, Icon, Kbd } from '../ui/parts'
-import { CommandMenu, type LocalCommand, SettingsDialog, SyncDialog } from './Dialogs'
+import { CommandMenu, type LocalCommand, SyncDialog } from './Dialogs'
 import { Chips, Facets } from './Narrow'
 import { ContextMenu, StatusBar } from './Overlays'
 import { type Action, Preview } from './Preview'
 import { Results, ROW_FLAT, ROW_TALL } from './Results'
 import { SearchBox } from './SearchBox'
+import { SettingsDialog } from './Settings'
 import {
   COLUMNS,
   clearRecent,

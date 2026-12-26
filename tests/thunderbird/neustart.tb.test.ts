@@ -64,8 +64,8 @@ describe('Die installierte .xpi über einen Neustart hinweg', () => {
     await sleep(300)
 
     await client.click('.searchbar button[title="Einstellungen"]')
-    await client.waitForText('.dialog h2', 'Einstellungen')
-    await client.click('.dialog label', 'Suchfeld in der oberen Leiste ausblenden')
+    await client.waitForText('.setd h2', 'Einstellungen')
+    await client.click('.setd label', 'Suchfeld in der oberen Leiste ausblenden')
     await client.waitFor('Suchfeld weg', async () => !(await client.isSearchBarVisible()))
     // Das Verzeichnis wird kurz nach der letzten Änderung auf die Platte geschrieben
     await sleep(3000)

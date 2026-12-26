@@ -16,6 +16,7 @@
     "lint": "biome check . && tsc --noEmit",
     "format": "biome check --write .",
     "set-version": "node scripts/set-version.ts",
+    "sync-common": "node scripts/sync-common.ts",
     "pack-xpi": "npm run build && node scripts/pack-xpi.ts"
   },
   "devDependencies": {

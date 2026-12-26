@@ -21,7 +21,6 @@ describe('Befehls-Gespräch: was ein anderes Linus-Add-in anbietet', () => {
           title: 'Neuer Termin …',
           hint: 'Im Kalender',
           keys: 'Strg+N',
-          keywords: [],
         },
         { id: 'today', title: 'Heute', keywords: ['today', 'jetzt'] },
       ],
@@ -37,7 +36,9 @@ describe('Befehls-Gespräch: was ein anderes Linus-Add-in anbietet', () => {
     const answer = {
       name: 'Linus-Kalender',
       commands: [
-        { id: 'ok', title: 'Bleibt', hint: 7, keywords: ['x', 3, ''] },
+        { id: 'ok', title: 'Bleibt', keywords: ['x'] },
+        { id: 'hint', title: 'Hinweis ist kein Text', hint: 7 },
+        { id: 'words', title: 'Suchwort ist kein Text', keywords: ['x', 3] },
         { id: '', title: 'Ohne Kennung' },
         { id: 'leer', title: '' },
         { id: 'ok', title: 'Doppelt' },
@@ -80,7 +81,7 @@ describe('Befehls-Gespräch: Linus-Suche antwortet', () => {
       'new-tab',
       'settings',
     ])
-    expect(OWN_COMMANDS.every((command) => command.keywords.length > 0)).toBe(true)
+    expect(OWN_COMMANDS.every((command) => (command.keywords ?? []).length > 0)).toBe(true)
   })
 
   it('was sie nennt, versteht die lesende Seite eines Geschwisters unverändert', async () => {

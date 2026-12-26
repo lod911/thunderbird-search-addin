@@ -6,24 +6,22 @@
 //   Frage:   { type: 'runCommand', id }      Antwort: { ok: true | false }
 //
 // Was von einem anderen Add-in kommt, wird geprüft: Unbekanntes fällt weg.
-import { isSibling, SIBLINGS } from '../settings/conversation'
+//
+// Fragen, Antworten und ihre Prüfung liegen im gemeinsamen Baustein (`src/linus-common`). Hier
+// steht, was Linus-Suche den anderen anbietet: `OWN_COMMANDS` ist die eine Stelle, an der ein
+// Befehl angemeldet wird.
+import {
+  type LinusCommand,
+  parseSiblingCommands as parseCommands,
+  type SiblingCommands,
+} from '../../linus-common/commands'
+import { isSibling } from '../settings/conversation'
 
-export interface LinusCommand {
-  id: string
-  title: string
-  /** Steht klein neben dem Titel */
-  hint?: string
-  /** Tastenkürzel als Text, etwa «Strg+Umschalt+F» */
-  keys?: string
-  /** Weitere Wörter, unter denen der Befehl zu finden ist */
-  keywords: string[]
-}
+export type { LinusCommand, SiblingCommands } from '../../linus-common/commands'
 
-export interface SiblingCommands {
-  addonId: string
-  name: string
-  commands: LinusCommand[]
-}
+/** Wie im Baustein, aber nur für die anderen: Die eigene Kennung ist kein Geschwister */
+export const parseSiblingCommands = (addonId: string, answer: unknown): SiblingCommands | null =>
+  isSibling(addonId) ? parseCommands(addonId, answer) : null
 
 export type OwnCommandId = 'search' | 'quick' | 'new-tab' | 'settings'
 
@@ -56,37 +54,6 @@ export const OWN_COMMANDS: (LinusCommand & { id: OwnCommandId })[] = [
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
-
-function parseCommand(value: unknown): LinusCommand | null {
-  if (!isRecord(value) || !isText(value.id) || !isText(value.title)) return null
-  return {
-    id: value.id,
-    title: value.title,
-    ...(isText(value.hint) && { hint: value.hint }),
-    ...(isText(value.keys) && { keys: value.keys }),
-    keywords: Array.isArray(value.keywords) ? value.keywords.filter(isText) : [],
-  }
-}
-
-/**
- * `null`: Das Add-in ist nicht installiert, abgeschaltet, kennt die Frage nicht, oder es hat
- * nichts genannt, was sich zeigen lässt. Dann fehlen seine Zeilen im Menü.
- */
-export function parseSiblingCommands(addonId: string, answer: unknown): SiblingCommands | null {
-  const sibling = SIBLINGS.find(({ id }) => id === addonId)
-  if (!sibling || !isRecord(answer) || !Array.isArray(answer.commands)) return null
-  const seen = new Set<string>()
-  const commands = answer.commands.flatMap((value): LinusCommand[] => {
-    const command = parseCommand(value)
-    if (!command || seen.has(command.id)) return []
-    seen.add(command.id)
-    return [command]
-  })
-  if (commands.length === 0) return null
-  const named = typeof answer.name === 'string' ? answer.name.trim() : ''
-  return { addonId, name: named || sibling.name, commands }
-}
 
 export interface CommandsBridgeApi {
   /** So heisst das Add-in in Thunderbird */

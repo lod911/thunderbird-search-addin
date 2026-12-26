@@ -26,11 +26,13 @@ const openSettings = async () => {
   await client.clickToolbarButton('search')
   await client.waitForSearchTab()
   await client.click('.searchbar button[title="Einstellungen"]')
-  await client.waitForText('.dialog h2', 'Einstellungen')
+  await client.waitForText('.setd h2', 'Einstellungen')
 }
 
-const toggle = async (label: string) => {
-  await client.click('.dialog label', label)
+const toggle = async (label: string, section = 'Bedienung') => {
+  await client.click('.setd [role="tab"]', section)
+  await client.waitForText('.setd label', label)
+  await client.click('.setd label', label)
   await sleep(300)
 }
 
@@ -68,14 +70,14 @@ describe('Linus-Suche in Thunderbirds oberer Leiste', () => {
 
   it('jeder der drei Teile lässt sich einzeln ausblenden', async () => {
     await openSettings()
-    await toggle('Suchfeld «Direkt suchen» zeigen')
+    await toggle('Suchfeld «Direkt suchen» zeigen', 'Obere Leiste')
     await client.waitFor('ohne Feld', async () => (await client.toolbarParts()).length === 2)
     expect(await client.toolbarParts()).toEqual(['quick', 'search'])
-    await toggle('Knopf «Direkt suchen» zeigen')
+    await toggle('Knopf «Direkt suchen» zeigen', 'Obere Leiste')
     await client.waitFor('ohne Knopf', async () => (await client.toolbarParts()).length === 1)
     expect(await client.toolbarParts()).toEqual(['search'])
-    await toggle('Suchfeld «Direkt suchen» zeigen')
-    await toggle('Knopf «Direkt suchen» zeigen')
+    await toggle('Suchfeld «Direkt suchen» zeigen', 'Obere Leiste')
+    await toggle('Knopf «Direkt suchen» zeigen', 'Obere Leiste')
     await client.waitFor('wieder alle', async () => (await client.toolbarParts()).length === 3)
   })
 })

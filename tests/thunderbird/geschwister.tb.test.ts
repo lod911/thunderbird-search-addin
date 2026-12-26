@@ -46,17 +46,20 @@ describe.skipIf(!hasSiblings)('Mit Linus-Kalender und Linus-Mail', () => {
     await thunderbird?.stop()
   })
 
-  it('die Einstellungen zeigen je eine Lasche für Linus-Kalender und Linus-Mail', async () => {
+  it('die Einstellungen zeigen je eine Gruppe für Linus-Kalender und Linus-Mail', async () => {
     await client.click('.searchbar button[title="Einstellungen"]')
-    await client.waitForText('.dialog .tabs', 'Linus-Kalender')
-    const tabs = await client.texts('.dialog .tabs button')
+    await client.waitForText('.setd .tabs', 'Linus-Kalender')
+    const tabs = await client.texts('.setd .tabs button.grp')
     expect(tabs[0]).toBe('Linus-Suche')
     expect(tabs).toContain('Linus-Kalender')
     expect(tabs.some((tab) => /Linus-(Mail|Editor)/.test(tab))).toBe(true)
-    await client.click('.dialog .tabs button', 'Linus-Kalender')
-    await client.waitFor('Felder', async () => (await client.count('.dialog label')) > 0)
+    await client.click('.setd [role="tab"][id^="settings-tab-calendar-"]')
+    await client.waitFor(
+      'Felder',
+      async () => (await client.count('.setd [data-from="calendar"]')) > 0,
+    )
     await client.screenshot('71-einstellungen-echte-geschwister.png')
-    await client.click('.dialog button[aria-label="Schliessen"]')
+    await client.click('.setd button[aria-label="Schliessen"]')
   })
 
   it('das Befehlsmenü zeigt die Befehle von Linus-Kalender und Linus-Mail', async () => {

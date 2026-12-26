@@ -66,7 +66,7 @@ describe('Die fragende Seite: Befehle der anderen Linus-Add-ins', () => {
       {
         addonId: CALENDAR,
         name: 'Linus-Kalender',
-        commands: [{ id: 'new', title: 'Neuer Termin …', keywords: [] }],
+        commands: [{ id: 'new', title: 'Neuer Termin …' }],
       },
     ])
   })

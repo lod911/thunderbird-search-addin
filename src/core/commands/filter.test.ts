@@ -17,18 +17,18 @@ const groups = [
 const titles = (typed: string) => filterCommands(groups, typed).map((each) => each.command.title)
 
 describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
-  it('zeigt ohne Eingabe alle Befehle, die eigenen zuerst, je mit dem Namen des Add-ins', () => {
+  it('zeigt ohne Eingabe alle Befehle in einer Liste, alphabetisch, je mit dem Namen des Add-ins', () => {
     const all = filterCommands(groups, '')
     expect(all.map((each) => each.command.title)).toEqual([
-      'Suche …',
       'Direkt suchen …',
-      'Neuer Such-Tab',
       'Einstellungen von Linus-Suche …',
-      'Neuer Termin',
       'Linus-Aufgaben öffnen',
+      'Neuer Such-Tab',
+      'Neuer Termin',
+      'Suche …',
     ])
     expect(all[0]).toMatchObject({ addonId: null, addon: 'Linus-Suche' })
-    expect(all[4]).toMatchObject({ addonId: 'calendar-addin@lod911', addon: 'Linus-Kalender' })
+    expect(all[2]).toMatchObject({ addonId: 'calendar-addin@lod911', addon: 'Linus-Kalender' })
   })
 
   it('findet über den Titel, den besten Treffer zuerst', () => {
@@ -39,7 +39,7 @@ describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
   it('findet über Stichwörter und über den Namen des Add-ins', () => {
     expect(titles('todo')).toEqual(['Linus-Aufgaben öffnen'])
     expect(titles('spotlight')).toEqual(['Direkt suchen …'])
-    expect(titles('kalender')).toEqual(['Neuer Termin', 'Linus-Aufgaben öffnen'])
+    expect(titles('kalender')).toEqual(['Linus-Aufgaben öffnen', 'Neuer Termin'])
   })
 
   it('jedes getippte Wort muss passen', () => {
