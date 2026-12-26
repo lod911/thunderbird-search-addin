@@ -2,7 +2,7 @@
 // und Zeilen wie im eigenen Dialog «Einstellungen», als Felder, die ein anderes Linus-Add-in
 // zeichnen kann. Das Gegenstück prüft einen Wert, der von dort zurückkommt.
 import type { AccountInfo, Settings } from '../../shared/protocol'
-import { DEFAULT_MARK } from './colors'
+import { DEFAULT_MARK, DEFAULT_NOT } from './colors'
 import { HEX_COLOR, type SettingField, type SettingSection } from './conversation'
 
 export interface DescribeContext {
@@ -13,7 +13,7 @@ export interface DescribeContext {
 type Flag = {
   [Key in keyof Settings]: Settings[Key] extends boolean ? Key : never
 }[keyof Settings]
-type Color = 'markColor' | 'offColor'
+type Color = 'markColor' | 'offColor' | 'notColor'
 
 interface Entry {
   field: SettingField
@@ -57,11 +57,11 @@ function describe(settings: Settings, context: DescribeContext) {
         check(
           'takeCtrlF',
           'Strg+F öffnet Linus-Suche',
-          'Über Ordnern, Kalender, Aufgaben und Adressbuch. Beim Lesen einer Mail sucht Strg+F weiter in ihrem Text.',
+          'Über Ordnern, Kalender, Aufgaben und Adressbuch die Suche; in Linus-Kalender und Linus-Aufgaben «Direkt Suche» mit dem passenden Schalter. Beim Lesen einer Mail sucht Strg+F weiter in ihrem Text.',
         ),
         check(
           'forceQuickKey',
-          'Strg+Umschalt+Leertaste öffnet immer «Direkt suchen»',
+          'Strg+Umschalt+Leertaste öffnet immer «Direkt Suche»',
           'Auch wenn in der Nachrichtenliste eine Mail gewählt ist. Ohne Haken hebt Thunderbird dort mit dieser Taste die Auswahl auf.',
         ),
         check('hideSearchBar', 'Thunderbirds Suchfeld in der oberen Leiste ausblenden'),
@@ -74,19 +74,6 @@ function describe(settings: Settings, context: DescribeContext) {
           'hideSearchMenus',
           'Thunderbirds Menüeinträge «Nachrichten suchen …» und «Adressen suchen …» ausblenden',
         ),
-      ],
-    },
-    {
-      id: 'bar',
-      title: 'Obere Leiste',
-      entries: [
-        check(
-          'showQuickField',
-          'Suchfeld «Direkt suchen» zeigen',
-          'Ein Klick ins Feld öffnet «Direkt suchen» an dieser Stelle.',
-        ),
-        check('showQuickButton', 'Knopf «Direkt suchen» zeigen'),
-        check('showSearchButton', 'Knopf «Suche» zeigen', 'Öffnet die grosse Suche als Tab.'),
       ],
     },
     {
@@ -103,6 +90,12 @@ function describe(settings: Settings, context: DescribeContext) {
           'offColor',
           'Farbe ausgeschalteter Kriterien',
           'Umschalt+Klick auf ein Kriterium unter dem Suchfeld schaltet es aus, ohne es zu löschen.',
+        ),
+        color(
+          'notColor',
+          'Farbe ausschliessender Kriterien',
+          'Strg+Klick auf ein Kriterium unter dem Suchfeld kehrt es um: Treffer damit fallen weg.',
+          DEFAULT_NOT,
         ),
       ],
     },

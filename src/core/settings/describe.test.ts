@@ -15,11 +15,10 @@ const fieldOf = (settings: Settings, key: string) =>
     .find((field) => field.key === key)
 
 describe('Linus-Suche beschreibt ihre Einstellungen', () => {
-  it('in vier kurzen Abschnitten, jeder Schlüssel nur einmal', () => {
+  it('in drei kurzen Abschnitten, jeder Schlüssel nur einmal', () => {
     const sections = describeSettings(DEFAULT_SETTINGS, context)
     expect(sections.map(({ id, title }) => [id, title])).toEqual([
       ['use', 'Bedienung'],
-      ['bar', 'Obere Leiste'],
       ['look', 'Aussehen'],
       ['index', 'Verzeichnis'],
     ])
@@ -39,13 +38,12 @@ describe('Linus-Suche beschreibt ihre Einstellungen', () => {
     ])
   })
 
-  it('bietet die drei Teile der oberen Leiste einzeln an', () => {
-    const bar = describeSettings(DEFAULT_SETTINGS, context)[1]
-    expect(bar?.fields.map((field) => [field.key, field.value])).toEqual([
-      ['showQuickField', true],
-      ['showQuickButton', true],
-      ['showSearchButton', true],
-    ])
+  it('führt die Knöpfe der oberen Leiste nicht mehr: sie stehen unter Thunderbirds «Anpassen …»', () => {
+    const keys = describeSettings(DEFAULT_SETTINGS, context).flatMap((section) =>
+      section.fields.map((field) => field.key),
+    )
+    expect(keys.filter((key) => key.startsWith('show'))).toEqual([])
+    expect(withSetting(DEFAULT_SETTINGS, context, 'showSearchButton', false)).toBeNull()
   })
 
   it('zeigt je Konto einen Haken; ein ausgenommenes Konto hat keinen', () => {
@@ -56,6 +54,39 @@ describe('Linus-Suche beschreibt ihre Einstellungen', () => {
       value: false,
     })
     expect(fieldOf(settings, 'account:a2')).toMatchObject({ value: true })
+  })
+
+  it('nennt das kleine Fenster überall «Direkt Suche»', () => {
+    const texts = describeSettings(DEFAULT_SETTINGS, context)
+      .flatMap((section) => section.fields)
+      .map((field) => `${field.label} ${field.hint ?? ''}`)
+      .join('\n')
+    expect(texts).not.toContain('Direkt suchen')
+    expect(fieldOf(DEFAULT_SETTINGS, 'forceQuickKey')?.label).toBe(
+      'Strg+Umschalt+Leertaste öffnet immer «Direkt Suche»',
+    )
+    expect(fieldOf(DEFAULT_SETTINGS, 'takeCtrlF')?.hint).toContain(
+      'in Linus-Kalender und Linus-Aufgaben «Direkt Suche» mit dem passenden Schalter',
+    )
+  })
+
+  it('bietet unter «Aussehen» drei Farben an, die dritte für ausschliessende Kriterien', () => {
+    const look = describeSettings(DEFAULT_SETTINGS, context)[1]
+    expect(look?.fields.map((field) => [field.key, field.kind])).toEqual([
+      ['markColor', 'color'],
+      ['offColor', 'color'],
+      ['notColor', 'color'],
+    ])
+    expect(fieldOf(DEFAULT_SETTINGS, 'notColor')).toEqual({
+      key: 'notColor',
+      kind: 'color',
+      label: 'Farbe ausschliessender Kriterien',
+      hint: 'Strg+Klick auf ein Kriterium unter dem Suchfeld kehrt es um: Treffer damit fallen weg.',
+      value: '',
+      fallback: '#d1242f',
+    })
+    expect(withSetting(DEFAULT_SETTINGS, context, 'notColor', '#112233')?.notColor).toBe('#112233')
+    expect(withSetting(DEFAULT_SETTINGS, context, 'notColor', 'rot')).toBeNull()
   })
 
   it('zeigt die Farben leer, solange die Vorgabe gilt', () => {
@@ -76,9 +107,9 @@ describe('Linus-Suche nimmt einen Wert an', () => {
 
   it('lässt alles andere stehen', () => {
     const before = { ...DEFAULT_SETTINGS, excludedAccounts: ['a2'], markColor: '#112233' }
-    expect(withSetting(before, context, 'showSearchButton', false)).toEqual({
+    expect(withSetting(before, context, 'hideSearchBar', true)).toEqual({
       ...before,
-      showSearchButton: false,
+      hideSearchBar: true,
     })
   })
 

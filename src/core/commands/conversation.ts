@@ -34,10 +34,10 @@ export const OWN_COMMANDS: (LinusCommand & { id: OwnCommandId })[] = [
   },
   {
     id: 'quick',
-    title: 'Direkt suchen …',
+    title: 'Direkt Suche …',
     hint: 'Kleines Fenster mit den besten Treffern',
     keys: 'Strg+Umschalt+Leertaste',
-    keywords: ['schnellsuche', 'schnellfeld', 'quick', 'spotlight', 'suchen'],
+    keywords: ['direkt suchen', 'schnellsuche', 'schnellfeld', 'quick', 'spotlight'],
   },
   {
     id: 'new-tab',

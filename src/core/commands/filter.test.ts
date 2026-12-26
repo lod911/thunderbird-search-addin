@@ -20,7 +20,7 @@ describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
   it('zeigt ohne Eingabe alle Befehle in einer Liste, alphabetisch, je mit dem Namen des Add-ins', () => {
     const all = filterCommands(groups, '')
     expect(all.map((each) => each.command.title)).toEqual([
-      'Direkt suchen …',
+      'Direkt Suche …',
       'Einstellungen von Linus-Suche …',
       'Linus-Aufgaben öffnen',
       'Neuer Such-Tab',
@@ -33,12 +33,12 @@ describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
 
   it('findet über den Titel, den besten Treffer zuerst', () => {
     expect(titles('neu')).toEqual(['Neuer Such-Tab', 'Neuer Termin'])
-    expect(titles('direkt')).toEqual(['Direkt suchen …'])
+    expect(titles('direkt')).toEqual(['Direkt Suche …'])
   })
 
   it('findet über Stichwörter und über den Namen des Add-ins', () => {
     expect(titles('todo')).toEqual(['Linus-Aufgaben öffnen'])
-    expect(titles('spotlight')).toEqual(['Direkt suchen …'])
+    expect(titles('spotlight')).toEqual(['Direkt Suche …'])
     expect(titles('kalender')).toEqual(['Linus-Aufgaben öffnen', 'Neuer Termin'])
   })
 

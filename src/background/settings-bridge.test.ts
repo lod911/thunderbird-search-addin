@@ -28,7 +28,6 @@ describe('Einstellungs-Gespräch, Seite Linus-Suche', () => {
     expect(reply?.name).toBe('Linus-Suche')
     expect(reply?.sections.map((section) => section.title)).toEqual([
       'Bedienung',
-      'Obere Leiste',
       'Aussehen',
       'Verzeichnis',
     ])

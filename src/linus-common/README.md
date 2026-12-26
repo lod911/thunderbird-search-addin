@@ -5,8 +5,10 @@ Linus-Suche). Er sorgt dafür, dass der Dialog «Einstellungen» und das Befehls
 (Strg+Umschalt+P) in jedem Add-in gleich aussehen und dieselben Einträge zeigen.
 
 **Das Original liegt hier**, in Linus-Kalender unter `src/linus-common`. Die anderen Add-ins
-führen ein Abbild unter `vendor/linus-common` und holen es mit `npm run sync-common`. Geändert
-wird nur das Original; danach wird `LINUS_COMMON_VERSION` in `index.ts` erhöht.
+führen ein Abbild am selben Ort (`src/linus-common`) und holen es mit `npm run sync-common`;
+`SOURCE.json` im Abbild nennt Version und Prüfsumme, und eine Prüfung wird rot, sobald das Abbild
+von Hand geändert wurde. Geändert wird nur das Original; ändert sich dabei ein Gespräch oder was
+der Dialog von seinem Add-in verlangt, wird `LINUS_COMMON_VERSION` in `index.ts` erhöht.
 
 ## Was drin ist
 
@@ -37,8 +39,8 @@ Ein Feld hat `key`, `label`, wahlweise `hint` und `disabled`, dazu `kind`:
 - `color` mit `value` als `#rrggbb` oder leer (Vorgabe); wahlweise `fallback`: die Farbe, die
   ohne eigene Wahl gilt
 
-Was ein Add-in nicht versteht (eine Feldart von morgen, ein unstimmiger Wert), lässt es einzeln
-weg. Gespeichert und geprüft wird immer beim Add-in, dem die Einstellung gehört.
+Was ein Add-in nicht versteht (eine Feldart von morgen, ein unstimmiger Wert, eine Auswahl,
+deren Wert nicht zur Wahl steht), lässt es einzeln weg. Gespeichert und geprüft wird immer beim Add-in, dem die Einstellung gehört.
 
 ## Eine Einstellung anmelden
 
@@ -53,10 +55,16 @@ Was dort steht, erscheint im eigenen Dialog und in den Dialogen aller anderen Li
 Abschnitte ohne Felder (Change-Log, Über) gibt das Add-in dem Dialog als `extras` mit; die anderen
 Add-ins sehen sie nicht.
 
+| Add-in | Einstellungen | Befehle für die anderen |
+|---|---|---|
+| Linus-Mail | `src/core/settings/describe.ts` | `src/core/commands/shared.ts` (`SHARED_COMMANDS`) |
+| Linus-Kalender | `src/core/settings/describe.ts` | `src/core/commands/conversation.ts` (`sharedCommands`) |
+| Linus-Suche | `src/core/settings/describe.ts` | `src/core/commands/conversation.ts` (`OWN_COMMANDS`) |
+
 ## Einen Befehl anmelden
 
-Jedes Add-in führt die Befehle, die ohne das fragende Fenster gehen, an einer Stelle (in
-Linus-Kalender `src/core/commands/conversation.ts`). Was dort steht, erscheint in jedem
+Jedes Add-in führt die Befehle, die ohne das fragende Fenster gehen, an einer Stelle (Tabelle
+oben). Was dort steht, erscheint in jedem
 Befehlsmenü. Das Menü ordnet mit `byTitle`: eine Liste, alphabetisch nach dem Titel, die Befehle
 aller Add-ins gemischt; beim Tippen steht der beste Treffer zuoberst.
 
@@ -77,6 +85,14 @@ Die Farben gibt das Add-in über Variablen vor, am besten auf `.lsd`: `--linus-t
 `--linus-muted`, `--linus-surface`, `--linus-hover`, `--linus-line`, `--linus-line-soft`,
 `--linus-accent`, `--linus-accent-soft`, `--linus-warn`, `--linus-shadow`. Ohne Vorgabe gelten die
 Farben des Systems.
+
+Der Dialog sieht in jedem Add-in gleich aus: Seine Regeln setzen innerhalb von `.setd` alles
+zurück, was das Add-in sonst für `button`, `input`, `.row` und Ähnliches vorgibt. Nur was das
+Add-in als `extras` mitgibt, steht in einem Rahmen `.lsx` und folgt den Regeln des Add-ins.
+
+Links klappt ein Klick auf den Namen eines Add-ins dessen Abschnitte ein und aus; der Dialog merkt
+es sich (`localStorage`, `linus-settings-closed-groups`). Antwortet ein Add-in auf eine Änderung
+nicht mehr, verschwindet seine Gruppe.
 
 ## Ein neues Linus-Add-in
 

@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.2.0",
+    "date": "2026-12-26",
+    "changes": [
+      "Geändert: Der Dialog «Einstellungen» ist jetzt in allen Linus-Add-ins derselbe (Linus-Editor ab 2.2.7, Linus-Kalender ab 1.6.0): links die Seitenleiste mit Suchfeld, darunter je Add-in eine Gruppe mit ihren Abschnitten. Ein Klick auf den Namen eines Add-ins klappt seine Abschnitte ein und wieder aus. Was bisher «Suchverzeichnis» hiess, steht unter «Abgleich».",
+      "Geändert: Das Befehlsmenü (Strg+Umschalt+P) zeigt alle Befehle in einer Liste nach dem Alphabet; die Befehle der anderen Linus-Add-ins stehen dazwischen statt am Ende. Beim Tippen steht weiterhin der beste Treffer zuoberst.",
+      "Geändert: «Direkt suchen» heisst überall «Direkt Suche». Die Knöpfe «Direkt Suche» und «Suche» sind Elemente von Thunderbirds «Anpassen …»: je Bereich wählbar und frei anzuordnen. Das Suchfeld in der oberen Leiste und die drei Haken dazu in den Einstellungen entfallen.",
+      "Neu: «nicht» oder «not» vor einem Stück der Eingabe schliesst es aus. Alle Stücke gelten zusammen; eine Aufzählung in einem Stück (art:mail,termin) bleibt wahlweise.",
+      "Neu lässt sich jeder Schalter unter dem Suchfeld einzeln ausschliessen (Knopf am Schalter oder Strg+Klick); er steht dann rot mit «nicht» davor. Im Rechtsklick-Menü schliesst Strg aus. Die Farbe ausschliessender Kriterien ist in den Einstellungen unter «Aussehen» wählbar.",
+      "Neu in «Direkt Suche»: Bild auf und Bild ab blättern, Kriterien wie von: und an: haben Vorschläge und Schalter. Strg+F in Linus-Kalender und Linus-Aufgaben öffnet «Direkt Suche» mit vorbelegtem Bereich.",
+      "Geändert: Die Trefferliste ist eine Tabelle wie in Linus-Aufgaben: Sortieren über mehrere Spalten (Umschalt+Klick), Spaltenmenü mit Häkchen, Filterzeile je Spalte, Spalten umstellen (ziehen, Alt+Pfeil oder Dialog «Spalten»).",
+      "Geändert: In der Vorschau stehen die Anhänge unten.",
+      "Geändert: Während des Abgleichs läuft unten rechts kein Balken mehr mit. In «Abgleich im Einzelnen» steht, woran gerade gearbeitet wird, in einem Kasten mit eigenem Rollbalken; das Protokoll darunter bleibt an seinem Platz.",
+      "Behoben: Grosse lokale und POP3-Ordner werden eingelesen, virtuelle Ordner übersprungen. Ordner, die sich nicht lesen liessen, stehen im Stand («fertig, mit Lücken») und lassen sich erneut versuchen."
+    ]
+  },
+  {
     "version": "0.1.0",
     "date": "2026-12-26",
     "changes": [
