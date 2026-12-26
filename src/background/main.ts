@@ -9,6 +9,8 @@ import {
 import { criterionText } from '../core/query'
 import { describeSettings, withSetting } from '../core/settings/describe'
 import { withTimeout } from '../core/sync-log'
+import { answerAbout } from '../linus-common/about'
+import { LINUS_SEARCH_ID } from '../linus-common/addons'
 import {
   type CallName,
   type Calls,
@@ -19,6 +21,7 @@ import {
   type Settings,
   type SettingsGroup,
 } from '../shared/protocol'
+import { describeAbout } from './about'
 import { Actions, type AskAddon } from './actions'
 import { Indexer } from './indexer'
 import { loadMailView } from './mail-view'
@@ -26,6 +29,7 @@ import { Session } from './session'
 import { createSettingsBridge } from './settings-bridge'
 import {
   changeSiblingSetting,
+  loadSiblingAbout,
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
@@ -103,6 +107,7 @@ async function saveSettings(next: Settings): Promise<void> {
   safely('Einstellungen', () => indexer.applySettings(settings))
 }
 
+const describeSelf = () => describeAbout(ownName(), tb.runtime.getManifest().version)
 const describeContext = () => ({ accounts: indexer.accountList() })
 const ownSettings = (): SettingsGroup => ({
   addonId: null,
@@ -153,14 +158,17 @@ async function showTab(client: Client): Promise<void> {
   if (tab?.id === undefined) return
   await tb.tabs.update(tab.id, { active: true })
   if (tab.windowId !== undefined) await tb.windows.update(tab.windowId, { focused: true })
+  await tb.searchTools.focusTab(tab.id)
 }
 
 async function createTab(url: string): Promise<void> {
   const [main] = await tb.windows.getAll({ windowTypes: ['normal'] })
   const last = await tb.windows.getLastFocused().catch(() => null)
   const windowId = last?.type === 'normal' ? last.id : main?.id
-  await tb.tabs.create({ url, active: true, ...(windowId ? { windowId } : {}) })
+  const created = await tb.tabs.create({ url, active: true, ...(windowId ? { windowId } : {}) })
   if (windowId !== undefined) await tb.windows.update(windowId, { focused: true })
+  // Damit der Cursor im Suchfeld steht und der User gleich tippen kann
+  if (created.id !== undefined) await tb.searchTools.focusTab(created.id)
 }
 
 async function openSearch(query: string, isNew: boolean): Promise<void> {
@@ -289,6 +297,7 @@ tb.runtime.onMessageExternal.addListener((message, sender) => {
   return (
     answerSettings(message, sender.id) ??
     answerCommands(message, sender.id) ??
+    answerAbout(LINUS_SEARCH_ID, async () => describeSelf(), message, sender.id) ??
     answerLegacy(message)
   )
 })
@@ -327,6 +336,7 @@ const handlers: Handlers = {
     if (changed) await saveSettings(changed)
     return ownSettings()
   },
+  about: ({ addonId }) => (addonId === null ? describeSelf() : loadSiblingAbout(askAddon, addonId)),
   allCommands: async () => [
     { addonId: null, name: ownName(), commands: OWN_COMMANDS },
     ...(await loadSiblingCommands(askAddon)),

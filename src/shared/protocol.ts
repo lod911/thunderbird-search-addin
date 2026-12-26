@@ -8,6 +8,7 @@ import type { SettingSection } from '../core/settings/conversation'
 import type { Suggestion } from '../core/suggest'
 import type { LogEntry } from '../core/sync-log'
 import type { Art, Doc } from '../core/types'
+import type { LinusAbout } from '../linus-common/about'
 
 export const PORT_NAME = 'linus-suche'
 
@@ -202,6 +203,8 @@ export interface Calls {
     { addonId: string | null; key: string; value: string | boolean },
     SettingsGroup | null,
   ]
+  /** Was ein Linus-Add-in unter «Über» von sich sagt; `addonId: null`: Linus-Suche selbst */
+  about: [{ addonId: string | null }, LinusAbout | null]
   allCommands: [null, CommandGroup[]]
   runCommand: [{ addonId: string | null; id: string }, boolean]
   syncLog: [null, LogEntry[]]

@@ -158,6 +158,14 @@ export function App({ client, initialQuery, withSettings }: Props) {
   const detailRef = useRef(detail)
   detailRef.current = detail
 
+  // Beim Öffnen steht der Cursor im Suchfeld, hinter einem mitgebrachten Suchraum
+  useEffect(() => {
+    if (withSettings) return
+    const field = input.current
+    field?.focus()
+    field?.setSelectionRange(field.value.length, field.value.length)
+  }, [])
+
   useEffect(() => {
     const takeSettings = (next: Settings) => {
       setSettings(next)

@@ -236,6 +236,8 @@ export interface Tb {
     openContact(contactId: string): Promise<void>
     currentPlace(): Promise<Place>
     hideAddressBar(): Promise<boolean>
+    /** Fokus der Tastatur auf die Seite des Tabs; `false`: Den Tab gibt es nicht */
+    focusTab(tabId: number): Promise<boolean>
     setChrome(options: ChromeOptions): Promise<void>
     quickPlace(): Promise<QuickPlace>
     onQuick: TbEvent<(details: QuickDetails) => void>

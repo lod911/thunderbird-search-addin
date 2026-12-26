@@ -1,5 +1,5 @@
-// Die fragende Seite der Gespräche zwischen den Linus-Add-ins: Einstellungen und Befehle der
-// anderen, gelesen und ausgelöst über `runtime.sendMessage`. Gespeichert und ausgeführt wird
+// Die fragende Seite der Gespräche zwischen den Linus-Add-ins: Einstellungen, Befehle und «Über»
+// der anderen, gelesen und ausgelöst über `runtime.sendMessage`. Gespeichert und ausgeführt wird
 // dort; hier liegt nichts davon. Wer fehlt oder nicht antwortet, fehlt still.
 import { parseSiblingCommands, type SiblingCommands } from '../core/commands/conversation'
 import {
@@ -8,6 +8,7 @@ import {
   SIBLINGS,
   type SiblingSettings,
 } from '../core/settings/conversation'
+import { type LinusAbout, parseSiblingAbout } from '../linus-common/about'
 import type { AskAddon } from './actions'
 
 const quietly = (ask: AskAddon, addonId: string, message: unknown): Promise<unknown> =>
@@ -34,6 +35,12 @@ export async function changeSiblingSetting(
     addonId,
     await quietly(ask, addonId, { type: 'setSetting', key, value }),
   )
+}
+
+/** `null`: Das Add-in fehlt oder kennt die Frage noch nicht (ältere Version) */
+export async function loadSiblingAbout(ask: AskAddon, addonId: string): Promise<LinusAbout | null> {
+  if (!isSibling(addonId)) return null
+  return parseSiblingAbout(addonId, await quietly(ask, addonId, { type: 'about' }))
 }
 
 export async function loadSiblingCommands(ask: AskAddon): Promise<SiblingCommands[]> {

@@ -648,6 +648,15 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
           root.setAttribute('tabtoolbar', 'false')
           return true
         },
+        // Ein Wechsel des Tabs lässt den Fokus in Thunderbirds Fenster, etwa in der Liste der
+        // Mails. Erst mit dem Fokus auf der Seite landet, was der User tippt, im Suchfeld.
+        async focusTab(tabId) {
+          const browser = extension.tabManager.get(tabId)?.browser
+          if (!browser) return false
+          browser.ownerDocument.defaultView.focus()
+          browser.focus()
+          return true
+        },
         setChrome: async (options) => {
           this.applyChrome(options)
         },

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   changeSiblingSetting,
+  loadSiblingAbout,
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
@@ -39,8 +40,15 @@ describe('Die fragende Seite: Einstellungen der anderen Linus-Add-ins', () => {
   })
 
   it('lässt weg, wer Unsinn antwortet', async () => {
-    const ask = asking({ [MAIL]: 'ja', [CALENDAR]: { name: 'X', sections: [] } })
+    const ask = asking({ [MAIL]: 'ja', [CALENDAR]: { name: 'X' } })
     expect(await loadSiblingSettings(ask)).toEqual([])
+  })
+
+  it('zeigt auch ein Add-in ohne Einstellungen: Es hat «Über»', async () => {
+    const ask = asking({ [VIEWER]: { name: 'Linus-Mail-Viewer', sections: [] } })
+    expect(await loadSiblingSettings(ask)).toEqual([
+      { addonId: VIEWER, name: 'Linus-Mail-Viewer', sections: [] },
+    ])
   })
 
   it('ändert einen Wert beim Besitzer und gibt dessen Stand danach zurück', async () => {
@@ -53,6 +61,38 @@ describe('Die fragende Seite: Einstellungen der anderen Linus-Add-ins', () => {
   it('fragt keine fremde Kennung', async () => {
     const ask = asking({})
     expect(await changeSiblingSetting(ask, 'fremd@example.com', 'a', true)).toBeNull()
+    expect(ask).not.toHaveBeenCalled()
+  })
+})
+
+describe('Die fragende Seite: «Über» der anderen Linus-Add-ins', () => {
+  const about = {
+    name: 'Linus-Kalender',
+    version: '1.7.0',
+    copyright: 'Copyright (C) 2026 Li.O.',
+    repository: 'https://github.com/lod911/thunderbird-calendar-addin',
+    licenseNote: 'Frei.',
+    notice: 'Vermerk',
+    license: 'Lizenz',
+    changelog: [{ version: '1.7.0', date: '2026-12-26', changes: ['Neu: Eines'] }],
+    newer: [],
+    libraries: { bundled: [], tools: [] },
+  }
+
+  it('fragt das eine Add-in und liest seine Antwort', async () => {
+    const ask = asking({ [CALENDAR]: about })
+    expect(await loadSiblingAbout(ask, CALENDAR)).toEqual(about)
+    expect(ask).toHaveBeenCalledWith(CALENDAR, { type: 'about' })
+  })
+
+  it('liefert nichts, wenn das Add-in fehlt oder die Frage noch nicht kennt', async () => {
+    expect(await loadSiblingAbout(asking({}), CALENDAR)).toBeNull()
+    expect(await loadSiblingAbout(asking({ [CALENDAR]: undefined }), CALENDAR)).toBeNull()
+  })
+
+  it('fragt keine fremde Kennung', async () => {
+    const ask = asking({})
+    expect(await loadSiblingAbout(ask, 'fremd@example.com')).toBeNull()
     expect(ask).not.toHaveBeenCalled()
   })
 })

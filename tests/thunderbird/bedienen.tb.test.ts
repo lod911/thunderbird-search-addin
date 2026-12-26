@@ -26,6 +26,32 @@ describe('Wege zur Suche', () => {
     await client.waitForReady()
     expect(await client.value('input.q')).toBe('')
     await client.waitForText('.status .counts', '5 Mails · 4 Anhänge')
+    // Der Cursor steht im Suchfeld: Was der User jetzt tippt, sucht
+    await client.keys(['a', 'b'])
+    expect(await client.value('input.q')).toBe('ab')
+  })
+
+  it('Strg+Umschalt+F setzt den Cursor auch im schon offenen Such-Tab ins Suchfeld', async () => {
+    for (const leave of [
+      () => client.showFolder('Archiv'),
+      () => client.chrome(`tabmail().openTab('calendar'); mainWindow().focus();`),
+    ]) {
+      await leave()
+      await sleep(600)
+      await client.keys(['f'], [KEY.control, KEY.shift])
+      await client.waitForSearchTab()
+      await client.waitFor('leeres Suchfeld', async () => (await client.value('input.q')) === '')
+      await client.keys(['c', 'd'])
+      expect(await client.value('input.q')).toBe('cd')
+    }
+    // Auch wenn im Such-Tab zuletzt etwas anderes den Fokus hatte, etwa die Tabelle
+    await client.focusPage('.status')
+    await client.showFolder('Archiv')
+    await client.keys(['f'], [KEY.control, KEY.shift])
+    await client.waitForSearchTab()
+    await client.keys(['e'])
+    expect(await client.value('input.q')).toBe('e')
+    expect(await client.tabCount()).toBe(1)
   })
 
   it('Strg+F im Kalender sucht Termine, in den Aufgaben Aufgaben, im Adressbuch Kontakte', async () => {

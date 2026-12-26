@@ -1,10 +1,10 @@
 // Der Dialog «Einstellungen» ist der gemeinsame Baustein aller Linus-Add-ins
 // (`src/linus-common`). Hier steht nur, was Linus-Suche dazugibt: ihre Einstellungen, wie
-// `core/settings/describe.ts` sie beschreibt, die Abschnitte «Abgleich» und «Über» und der
-// Weg zu den anderen Add-ins über das Hintergrundskript.
+// `core/settings/describe.ts` sie beschreibt, der Abschnitt «Abgleich» und der Weg zu den
+// anderen Add-ins über das Hintergrundskript. Was unter «Über» steht, trägt
+// `background/about.ts` zusammen.
 import { createContext } from 'preact'
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks'
-import changelog from '../changelog.json'
 import { LINUS_SEARCH_ID } from '../core/settings/conversation'
 import {
   type ExtraSection,
@@ -13,7 +13,7 @@ import {
 } from '../linus-common/SettingsDialog'
 import type { SiblingSettings } from '../linus-common/settings'
 import type { SettingsGroup, Status } from '../shared/protocol'
-import { type Client, runtime } from '../ui/client'
+import { type Client, openInBrowser } from '../ui/client'
 import { formatCount, Icon } from '../ui/parts'
 import '../linus-common/settings-dialog.css'
 
@@ -27,11 +27,6 @@ interface SettingsProps {
 
 /** Was die eigenen Abschnitte ohne Felder brauchen */
 const Services = createContext<Pick<SettingsProps, 'client' | 'status' | 'onSync'> | null>(null)
-
-const THIRD_PARTY = [
-  ['pdf.js', 'Apache-2.0', 'liest den Text aus PDF-Anhängen'],
-  ['Preact', 'MIT', 'zeichnet die Oberfläche'],
-]
 
 function IndexSection() {
   const services = useContext(Services)
@@ -88,64 +83,9 @@ function IndexSection() {
   )
 }
 
-function ChangelogSection() {
-  return (
-    <div data-section="changelog">
-      {changelog.map((entry) => (
-        <div key={entry.version}>
-          <h4>
-            {entry.version} <time>{entry.date}</time>
-          </h4>
-          <ul>
-            {entry.changes.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function LibrariesSection() {
-  return (
-    <ul data-section="libraries">
-      {THIRD_PARTY.map(([name, license, use]) => (
-        <li key={name}>
-          {name} ({license}): {use}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function AboutSection() {
-  return (
-    <div data-section="about">
-      <p>
-        Linus-Suche, Version {runtime.getManifest().version} · Copyright (C) 2026 Li.O. ·
-        GPL-3.0-or-later
-      </p>
-      <p class="hint">
-        Based on Linus-Suche, Copyright (C) 2026 Li.O.,
-        https://github.com/lod911/thunderbird-search-addin. Enthält Teile aus Linus-Mail-Viewer:
-        Based on Linus-Mail-Viewer, Copyright (C) 2026 Li.O.,
-        https://github.com/lod911/thunderbird-mail-viewer-addin.
-      </p>
-    </div>
-  )
-}
-
-// Wie in Linus-Kalender und Linus-Mail: dieselben drei Abschnitte am Ende, davor das Eigene
+// Nur was Linus-Suche allein hat; «Über» steht in jedem Linus-Add-in am Ende der Gruppe
 const EXTRAS: ExtraSection[] = [
   { id: 'index-tools', title: 'Abgleich', load: async () => ({ default: IndexSection }) },
-  { id: 'changelog', title: 'Change-Log', load: async () => ({ default: ChangelogSection }) },
-  {
-    id: 'libraries',
-    title: '3rd-Party Libraries',
-    load: async () => ({ default: LibrariesSection }),
-  },
-  { id: 'about', title: 'Über', load: async () => ({ default: AboutSection }) },
 ]
 
 const asSibling = (group: SettingsGroup | null | undefined): SiblingSettings | null =>
@@ -174,6 +114,7 @@ export function SettingsDialog({ client, status, onSync, onClose }: SettingsProp
         asSibling((await all).find((group) => group.addonId === addonId)),
       setSetting: async (addonId, key, value) =>
         asSibling(await client.call('changeSetting', { addonId, key, value })),
+      about: (addonId) => client.call('about', { addonId }),
     }),
     [client, all],
   )
@@ -190,8 +131,14 @@ export function SettingsDialog({ client, status, onSync, onClose }: SettingsProp
               .call('changeSetting', { addonId: null, key, value })
               .then((next) => next && setOwn(next)),
           extras: EXTRAS,
+          about: async () => {
+            const about = await client.call('about', { addonId: null })
+            if (!about) throw new Error('Linus-Suche antwortet nicht')
+            return about
+          },
         }}
         siblings={siblings}
+        openLink={openInBrowser}
         siblingHint={(_, name) =>
           `Diese Einstellungen gehören zum Add-in ${name} und gelten sofort.`
         }

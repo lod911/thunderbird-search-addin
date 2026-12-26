@@ -51,4 +51,31 @@ describe.skipIf(!hasViewer)('Anhänge zeigt Linus-Mail-Viewer', () => {
     expect(await client.tabCount()).toBe(tabs)
     await client.screenshot('70-anhang-im-viewer.png')
   })
+
+  it('die Einstellungen zeigen Linus-Mail-Viewer als Gruppe mit seinem «Über»', async () => {
+    const version = JSON.parse(fs.readFileSync(path.join(VIEWER, 'manifest.json'), 'utf8')).version
+    await client.click('.searchbar button[title="Einstellungen"]')
+    await client.waitForText('.setd .setn', 'Linus-Mail-Viewer')
+    expect(await client.texts('.setd .setn button.grp')).toEqual([
+      'Linus-Suche',
+      'Linus-Mail-Viewer',
+    ])
+    expect(await client.texts('.setd .setn [id^="settings-tab-viewer-"]')).toEqual(['Über'])
+
+    await client.click('.setd #settings-tab-viewer-about')
+    await client.waitForText('.setd .abt .apan', `Installiert: Version ${version}`)
+    expect(await client.texts('.setd .abt [role="tab"]')).toEqual([
+      'Change-Log',
+      '3rd-Party Libraries',
+      'Über',
+    ])
+    await client.click('.setd #about-tab-about')
+    await client.waitForText('.setd .abt .apan', 'Based on Linus-Mail-Viewer')
+    await client.screenshot('72-ueber-linus-mail-viewer.png')
+
+    // Die eigene Gruppe endet ebenso mit «Über»
+    await client.click('.setd #settings-tab-about')
+    await client.waitForText('.setd .abt .apan', 'Installiert: Version')
+    await client.click('.setd button[aria-label="Schliessen"]')
+  })
 })

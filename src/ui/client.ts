@@ -14,8 +14,21 @@ interface Runtime {
   getURL(path: string): string
 }
 
-export const runtime = (globalThis as unknown as { messenger: { runtime: Runtime } }).messenger
-  .runtime
+interface Messenger {
+  runtime: Runtime
+  windows: { openDefaultBrowser(url: string): Promise<void> }
+}
+
+const messenger = (globalThis as unknown as { messenger: Messenger }).messenger
+
+export const runtime = messenger.runtime
+
+/** Öffnet eine Webadresse im Browser des Systems, nicht in Thunderbird */
+export const openInBrowser = (url: string): void => {
+  messenger.windows.openDefaultBrowser(url).catch((error: unknown) => {
+    console.error('[Linus-Suche] Link', error)
+  })
+}
 
 export type Push = Extract<Reply, { push: string }>
 

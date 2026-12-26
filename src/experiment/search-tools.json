@@ -82,6 +82,13 @@
         "parameters": []
       },
       {
+        "name": "focusTab",
+        "type": "function",
+        "async": true,
+        "description": "Gibt der Seite eines Tabs den Fokus der Tastatur.",
+        "parameters": [{ "name": "tabId", "type": "integer" }]
+      },
+      {
         "name": "setChrome",
         "type": "function",
         "async": true,

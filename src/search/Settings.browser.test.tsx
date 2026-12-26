@@ -1,5 +1,6 @@
 import { render } from 'preact'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LinusAbout } from '../linus-common/about'
 import type { SettingsGroup, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import '../ui/base.css'
@@ -19,11 +20,36 @@ beforeAll(async () => {
       getManifest: () => ({ version: '9.8.7' }),
       getURL: (path: string) => path,
     },
+    windows: { openDefaultBrowser },
   }
   Settings = await import('./Settings')
 })
 
 const CALENDAR = 'calendar-addin@lod911'
+const openDefaultBrowser = vi.fn(async (_url: string) => {})
+
+const aboutOf = (name: string, version: string): LinusAbout => ({
+  name,
+  version,
+  copyright: 'Copyright (C) 2026 Li.O.',
+  repository: 'https://github.com/lod911/beispiel',
+  licenseNote: 'Freie Software.',
+  notice: `Based on ${name}`,
+  license: 'GNU GENERAL PUBLIC LICENSE',
+  changelog: [{ version, date: '2026-12-26', changes: [`Neu in ${name}`] }],
+  libraries: {
+    bundled: [
+      {
+        name: 'preact',
+        version: '11.3.0',
+        license: 'MIT',
+        npmUrl: 'https://www.npmjs.com/package/preact',
+        sourceUrl: null,
+      },
+    ],
+    tools: [],
+  },
+})
 
 const own = (isOn = true): SettingsGroup => ({
   addonId: null,
@@ -106,6 +132,11 @@ async function show(groups: SettingsGroup[] = [own(), calendar()]) {
       const { addonId } = input as { addonId: string | null }
       return addonId === null ? own(false) : calendar('month')
     }
+    if (name === 'about') {
+      const { addonId } = input as { addonId: string | null }
+      if (addonId === null) return aboutOf('Linus-Suche', '9.8.7')
+      return addonId === CALENDAR ? aboutOf('Linus-Kalender', '1.7.0') : null
+    }
     return null
   })
   const onSync = vi.fn()
@@ -140,10 +171,9 @@ describe('Einstellungen im Such-Tab: der gemeinsame Dialog', () => {
       'Bedienung',
       'Aussehen',
       'Abgleich',
-      'Change-Log',
-      '3rd-Party Libraries',
       'Über',
       'Allgemein',
+      'Über',
     ])
     expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe('Bedienung')
     const side = $('.setn')?.getBoundingClientRect()
@@ -210,14 +240,51 @@ describe('Einstellungen im Such-Tab: der gemeinsame Dialog', () => {
     expect(onSync).toHaveBeenCalledTimes(1)
   })
 
-  it('nennt unter «Über» die Version und unter «Change-Log» die Versionen', async () => {
+  it('hat am Ende der eigenen Gruppe einen einzigen Eintrag «Über»', async () => {
     await show()
-    tab('Über').click()
+    const ownTabs = $$('.setn [role="tab"]')
+      .filter((each) => !each.id.includes('-calendar-'))
+      .map((each) => each.textContent)
+    expect(ownTabs).toEqual(['Bedienung', 'Aussehen', 'Abgleich', 'Über'])
+  })
+
+  it('zeigt unter «Über» Change-Log, 3rd-Party Libraries und Über als Laschen', async () => {
+    const { call } = await show()
+    $('#settings-tab-about')?.click()
     await settled()
-    expect($('.tabp')?.textContent).toContain('Version 9.8.7')
-    tab('Change-Log').click()
+    expect(call).toHaveBeenCalledWith('about', { addonId: null })
+    expect($$('.abt [role="tab"]').map((each) => each.textContent)).toEqual([
+      'Change-Log',
+      '3rd-Party Libraries',
+      'Über',
+    ])
+    expect($('.abt .apan')?.textContent).toContain('Neu in Linus-Suche')
+    expect($('.abt [role="status"]')).toBeNull()
+    $('#about-tab-libraries')?.click()
     await settled()
-    expect($$('.tabp h4').length).toBeGreaterThan(0)
+    expect($('.abt .libs')?.textContent).toContain('preact')
+    $('#about-tab-about')?.click()
+    await settled()
+    expect($('.abt .ver')?.textContent).toBe('Version 9.8.7')
+    expect($('.abt .apan')?.textContent).toContain('Based on Linus-Suche')
+  })
+
+  it('öffnet Links aus «Über» im Browser des Systems', async () => {
+    await show()
+    $('#settings-tab-about')?.click()
+    await settled()
+    $('#about-tab-libraries')?.click()
+    await settled()
+    $<HTMLAnchorElement>('.abt .libs a')?.click()
+    expect(openDefaultBrowser).toHaveBeenCalledWith('https://www.npmjs.com/package/preact')
+  })
+
+  it('zeigt «Über» eines anderen Add-ins aus dessen Antwort', async () => {
+    const { call } = await show()
+    $('#settings-tab-calendar-about')?.click()
+    await settled()
+    expect(call).toHaveBeenCalledWith('about', { addonId: CALENDAR })
+    expect($('.abt .apan')?.textContent).toContain('Neu in Linus-Kalender')
   })
 
   it('zeigt ohne andere Add-ins nur die eigene Gruppe', async () => {

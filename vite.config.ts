@@ -5,6 +5,7 @@ import preact from '@preact/preset-vite'
 import { playwright } from '@vitest/browser-playwright'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
+import { readLibraries } from './scripts/libraries.ts'
 
 const src = (path: string) => fileURLToPath(new URL(`./src/${path}`, import.meta.url))
 
@@ -41,6 +42,19 @@ function copyStaticAddonFiles(): Plugin {
           })
         }
       }
+    },
+  }
+}
+
+/** `import … from 'virtual:libraries'`: die verwendeten Pakete, immer passend zum Build */
+function libraryList(): Plugin {
+  const id = 'virtual:libraries'
+  return {
+    name: 'library-list',
+    resolveId: (source) => (source === id ? `\0${id}` : null),
+    load(resolved) {
+      if (resolved !== `\0${id}`) return null
+      return `export default ${JSON.stringify(readLibraries(fileURLToPath(new URL('.', import.meta.url))))}`
     },
   }
 }
@@ -83,7 +97,7 @@ function pdfjsFiles(): Plugin {
 
 export default defineConfig({
   root: 'src',
-  plugins: [preact(), copyStaticAddonFiles(), pdfjsFiles()],
+  plugins: [preact(), copyStaticAddonFiles(), pdfjsFiles(), libraryList()],
   build: {
     outDir: '../dist',
     emptyOutDir: true,

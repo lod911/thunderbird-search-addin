@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.3.0",
+    "date": "2026-12-26",
+    "changes": [
+      "Geändert: In den Einstellungen hat jedes Linus-Add-in am Ende seiner Gruppe einen einzigen Eintrag «Über». Darin stehen als Laschen «Change-Log», «3rd-Party Libraries» und «Über», bei Linus-Suche jetzt mit allen Paketen samt Version und Lizenz und dem Wortlaut der Lizenz. Das gilt auch für die Gruppen der anderen Linus-Add-ins (Linus-Editor ab 2.2.8, Linus-Kalender ab 1.7.0).",
+      "Neu hat auch Linus-Mail-Viewer (ab 0.4.0) eine Gruppe in den Einstellungen. Er hat keine Einstellungen, zeigt dort aber sein «Über».",
+      "Behoben: Nach Strg+Umschalt+F (und Strg+F) steht der Cursor im Suchfeld des Such-Tabs, auch wenn der Tab schon offen war. Bisher blieb der Fokus dort, wo er vorher war, etwa in der Liste der Mails."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-26",
     "changes": [
