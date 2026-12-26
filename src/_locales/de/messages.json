@@ -1,0 +1,17 @@
+{
+  "extensionName": { "message": "Linus-Suche" },
+  "extensionDescription": {
+    "message": "Durchsucht ganz Thunderbird an einem Ort: Mails, Termine, Aufgaben, Kontakte und Anhänge samt Inhalt. Schnell, mit Kriterien zum Eingrenzen, und alles bleibt auf deinem Gerät."
+  },
+  "actionLabel": { "message": "Suchen" },
+  "actionTitle": { "message": "Direkt suchen (Strg+Umschalt+Leertaste)" },
+  "commandQuick": { "message": "Direkt suchen" },
+  "commandSearch": { "message": "Suche im Tab öffnen" },
+  "commandNewTab": { "message": "Neuer Such-Tab" },
+  "menuSearch": { "message": "Suche im Tab öffnen" },
+  "menuQuick": { "message": "Direkt suchen …" },
+  "menuNewTab": { "message": "Neuer Such-Tab" },
+  "menuSettings": { "message": "Einstellungen" },
+  "tabTitle": { "message": "Suche" },
+  "quickTitle": { "message": "Linus-Suche" }
+}

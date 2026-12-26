@@ -1,0 +1,18 @@
+[
+  {
+    "version": "0.0.1",
+    "date": "2026-12-26",
+    "changes": [
+      "Erste Fassung zum Ausprobieren.",
+      "Durchsucht Mails aller Konten, Termine, Aufgaben, Kontakte und Anhänge an einem Ort. Das Suchverzeichnis liegt auf deinem Gerät und wird im Hintergrund aufgebaut und aktuell gehalten.",
+      "Sucht auch im Inhalt von Anhängen: PDF, Word, Excel, PowerPoint, OpenDocument und Textdateien.",
+      "Kriterien wie «von:», «an:», «anhang:ja», «datum:letzte woche» oder «ordner:» stehen im Suchfeld und zugleich als Schalter da; ein Menü schlägt Kriterien und mögliche Werte vor.",
+      "Links lässt sich mit einem Klick weiter eingrenzen, jeder Wert mit der Zahl seiner Treffer. Jeder Treffer sagt, in welchem Feld die Fundstelle steht.",
+      "Vorschau rechts mit den Fundstellen im Text. Werte im Kopf, markierter Text und der Rechtsklick auf einen Treffer grenzen die Suche weiter ein.",
+      "Strg+F über Ordnern, Kalender, Aufgaben und Adressbuch öffnet die Suche an dem Ort, an dem du stehst; ein zweites Strg+F sucht überall. Strg+Umschalt+F sucht gleich in allem.",
+      "«Direkt suchen» (Knopf «Suchen» in der Leiste oder Strg+Umschalt+Leertaste): ein kleines Fenster mit einer Eingabe und den besten Treffern.",
+      "Öffnen, antworten, weiterleiten, im Ordner zeigen, Aufgaben abhaken, zum Termin springen, Termine und Aufgaben löschen; Änderungen lassen sich gleich rückgängig machen.",
+      "Einstellungen: Strg+F übernehmen, Thunderbirds Suchfeld ausblenden, Konten ausnehmen, Verzeichnis abgleichen oder neu aufbauen."
+    ]
+  }
+]

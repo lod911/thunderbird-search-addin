@@ -1,0 +1,62 @@
+Linus-Suche (Thunderbird add-in)
+Copyright (C) 2026 Li.O.
+https://github.com/lod911/thunderbird-search-addin
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program (file LICENSE). If not, see
+<https://www.gnu.org/licenses/>.
+
+
+Additional terms under section 7 of the GNU General Public License, version 3
+------------------------------------------------------------------------------
+
+In accordance with section 7(b) of the License, the following author
+attribution must be preserved:
+
+    Based on Linus-Suche, Copyright (C) 2026 Li.O.
+    https://github.com/lod911/thunderbird-search-addin
+
+Every copy of this program, and every work based on it, must keep this
+attribution (a) in this NOTICE file and (b) in the Appropriate Legal Notices
+that the work displays in its user interface, for example in its "About"
+view. You may add your own notices next to it, but you may not remove or
+alter this attribution.
+
+Linus-Suche contains parts of a sister add-in by the same author (reading
+text files and the build and release tooling). Its attribution is preserved
+here and in the "About" view:
+
+    Based on Linus-Mail-Viewer, Copyright (C) 2026 Li.O.
+    https://github.com/lod911/thunderbird-mail-viewer-addin
+
+
+Kurzfassung auf Deutsch
+-----------------------
+
+Massgebend sind der englische Text oben und die Datei LICENSE.
+Linus-Suche ist freie Software unter der GNU General Public License,
+Version 3 oder später. Jede Kopie und jedes darauf aufbauende Werk muss
+den Vermerk «Based on Linus-Suche, Copyright (C) 2026 Li.O.» samt
+Adresse des Repositories behalten: in dieser Datei und in der Oberfläche,
+zum Beispiel in den Einstellungen unter «Über Linus-Suche». Dasselbe gilt
+für den Vermerk von Linus-Mail-Viewer, aus dem Teile stammen.
+
+
+Third-party components
+----------------------
+
+The add-in bundles the following packages. Each remains under its own
+license; the full license texts are part of the packages.
+
+    preact       MIT            https://github.com/preactjs/preact
+    pdfjs-dist   Apache-2.0     https://github.com/mozilla/pdf.js

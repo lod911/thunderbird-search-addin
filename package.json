@@ -1,0 +1,37 @@
+{
+  "name": "thunderbird-search-addin",
+  "version": "0.0.1",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite build --watch --mode development",
+    "test": "vitest run --project node",
+    "test:browser": "vitest run --project browser",
+    "test:tb": "npm run build && vitest run --project thunderbird",
+    "lint": "biome check . && tsc --noEmit",
+    "format": "biome check --write .",
+    "set-version": "node scripts/set-version.ts",
+    "pack-xpi": "npm run build && node scripts/pack-xpi.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^24.19.5",
+    "@types/thunderbird-webext-browser": "^127.0.0",
+    "@vitest/browser-playwright": "^5.1.2",
+    "fflate": "^0.8.4",
+    "playwright": "1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "preact": "^11.3.0"
+  }
+}

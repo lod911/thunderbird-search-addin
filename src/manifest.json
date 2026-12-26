@@ -1,0 +1,68 @@
+{
+  "manifest_version": 2,
+  "name": "__MSG_extensionName__",
+  "description": "__MSG_extensionDescription__",
+  "version": "0.0.1",
+  "default_locale": "de",
+  "author": "Li.O.",
+  "homepage_url": "https://github.com/lod911/thunderbird-search-addin",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "search-addin@lod911",
+      "strict_min_version": "153.0",
+      "update_url": "https://github.com/lod911/thunderbird-search-addin/releases/latest/download/updates.json"
+    }
+  },
+  "icons": {
+    "32": "assets/icon.svg",
+    "64": "assets/icon.svg"
+  },
+  "background": {
+    "page": "background/background.html",
+    "persistent": true
+  },
+  "browser_action": {
+    "default_title": "__MSG_actionTitle__",
+    "default_label": "__MSG_actionLabel__",
+    "default_icon": "assets/icon.svg",
+    "allowed_spaces": []
+  },
+  "options_ui": {
+    "page": "search/search.html?einstellungen=1",
+    "open_in_tab": true
+  },
+  "commands": {
+    "quick-search": {
+      "suggested_key": { "default": "Ctrl+Shift+Space" },
+      "description": "__MSG_commandQuick__"
+    },
+    "open-search": {
+      "description": "__MSG_commandSearch__"
+    },
+    "new-search-tab": {
+      "description": "__MSG_commandNewTab__"
+    }
+  },
+  "permissions": [
+    "accountsRead",
+    "messagesRead",
+    "addressBooks",
+    "compose",
+    "menus",
+    "storage",
+    "tabs",
+    "unlimitedStorage"
+  ],
+  "experiment_apis": {
+    "searchTools": {
+      "schema": "experiment/search-tools.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "experiment/search-tools.js",
+        "events": ["startup"],
+        "paths": [["searchTools"]]
+      }
+    }
+  },
+  "content_security_policy": "script-src 'self'; object-src 'none'; img-src 'self' data: blob:; connect-src 'self'"
+}

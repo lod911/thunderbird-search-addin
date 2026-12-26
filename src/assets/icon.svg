@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">
+  <title>Linus-Suche</title>
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#ffffff"/>
+  <g fill="none" stroke="#1f6feb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="14" cy="14" r="7.500"/>
+    <path d="M19.500 19.500L26 26"/>
+  </g>
+</svg>

@@ -1,0 +1,871 @@
+// Der Einleser: füllt das Suchverzeichnis aus Thunderbird und hält es aktuell. Zuerst kommt alles
+// von der Platte (sofort suchbar), dann der Abgleich: Kontakte, Kalender, Kopfdaten der Mails, und
+// im Hintergrund je Konto der Fliesstext und der Inhalt der Anhänge.
+import {
+  attachmentDoc,
+  attachmentKey,
+  contactDoc,
+  firmsOf,
+  fullTitle,
+  itemDoc,
+  type MailPlace,
+  mailDoc,
+  parseAddress,
+  readParts,
+  sameHead,
+} from '../core/convert'
+import { extensionOf, SearchIndex } from '../core/engine'
+import { extractText, isReadable, type PdfReader } from '../core/extract/extract'
+import { ARTEN, type Art, type Doc } from '../core/types'
+import type { AccountInfo, AccountStatus, Settings, Status } from '../shared/protocol'
+import type { Store } from './store'
+import type { Tb, TbAccount, TbFolder, TbHeader, TbList } from './tb'
+
+const FLUSH_MS = 1500
+const FLUSH_COUNT = 300
+const NOTIFY_MS = 300
+const PAGE = 400
+/** So viele Fehler in Folge, dann gilt der Server als nicht erreichbar */
+const MAX_FAILS = 15
+const JUNK = new Set(['junk', 'trash'])
+
+const pause = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+interface Queue {
+  status: AccountStatus
+  /** Mails ohne Text, die neuesten zuletzt (von hinten wird genommen) */
+  texts: string[]
+  files: string[]
+  /** Was der User gerade braucht, kommt zuerst */
+  urgent: string[]
+  isRunning: boolean
+  fails: number
+}
+
+const readPdf: PdfReader = async (bytes, maxChars) => {
+  const { pdfText } = await import('./pdf-text')
+  return pdfText(bytes, maxChars)
+}
+
+export class Indexer {
+  readonly index = new SearchIndex()
+  private state: Status['state'] = 'laden'
+  private readonly ids = new Map<string, number>()
+  private readonly byFolder = new Map<string, Set<string>>()
+  private readonly places = new Map<string, MailPlace>()
+  private readonly queues = new Map<string, Queue>()
+  private readonly accountOf = new Map<string, string>()
+  private readonly inFlight = new Map<string, Promise<void>>()
+  private readonly failed = new Set<string>()
+  private firms: { byAddress: Map<string, string>; own: Set<string> } = {
+    byAddress: new Map(),
+    own: new Set(),
+  }
+  private tagNames = new Map<string, string>()
+  private dirtyDocs = new Map<string, Doc>()
+  private dirtyTexts = new Map<string, string>()
+  private removed = new Set<string>()
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly dirty = new Set<string>()
+  private syncRun = 0
+  private isSyncing = false
+  private timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private accounts: TbAccount[] = []
+  onChange: () => void = () => {}
+
+  constructor(
+    private readonly tb: Tb,
+    private readonly store: Store,
+    private settings: Settings,
+  ) {}
+
+  // ---------- Start ----------
+
+  async start(): Promise<void> {
+    await this.store.eachDocs((docs) => {
+      for (const doc of docs) this.track(doc)
+    })
+    this.notify()
+    await this.store.eachTexts(async (keys, texts) => {
+      keys.forEach((key, i) => {
+        this.index.setText(key, texts[i] ?? '')
+      })
+      this.notify()
+      await pause()
+    })
+    this.listen()
+    await this.sync()
+  }
+
+  /** Nimmt einen Eintrag von der Platte ins Verzeichnis */
+  private track(doc: Doc): void {
+    this.index.put(doc)
+    if (doc.art === 'mail' && doc.ref.folderId) this.folderKeys(doc.ref.folderId).add(doc.key)
+  }
+
+  private folderKeys(folderId: string): Set<string> {
+    let keys = this.byFolder.get(folderId)
+    if (!keys) {
+      keys = new Set()
+      this.byFolder.set(folderId, keys)
+    }
+    return keys
+  }
+
+  private listen(): void {
+    const { tb } = this
+    const later = (name: string, ms: number, run: () => Promise<void>) => () => {
+      const old = this.timers.get(name)
+      if (old) clearTimeout(old)
+      this.timers.set(
+        name,
+        setTimeout(() => {
+          this.timers.delete(name)
+          run().catch((error: unknown) => console.error(`[Linus-Suche] ${name}`, error))
+        }, ms),
+      )
+    }
+    const resync = later('Abgleich', 3000, () => this.sync())
+    tb.folders.onCreated.addListener(resync)
+    tb.folders.onRenamed.addListener(resync)
+    tb.folders.onMoved.addListener(resync)
+    tb.folders.onDeleted.addListener(resync)
+    // Ändert sich die Zahl der Mails eines Ordners, wird nur dieser Ordner neu abgeglichen:
+    // So kommen auch gesendete, verschobene und gelöschte Mails ohne Verzug ins Verzeichnis
+    const folderChanged = later('Ordner', 1500, () => this.syncDirty())
+    tb.folders.onFolderInfoChanged.addListener((folder) => {
+      this.dirty.add(folder.id ?? `${folder.accountId}:/${folder.path}`)
+      folderChanged()
+    })
+    const contacts = later('Kontakte', 2000, () => this.syncContacts())
+    tb.contacts.onCreated.addListener(contacts)
+    tb.contacts.onUpdated.addListener(contacts)
+    tb.contacts.onDeleted.addListener(contacts)
+    tb.searchTools.onCalendarChanged.addListener(later('Kalender', 1200, () => this.syncCalendar()))
+    const safely = (name: string, run: () => Promise<void>) =>
+      void run().catch((error: unknown) => console.error(`[Linus-Suche] ${name}`, error))
+    tb.messages.onNewMailReceived.addListener((_folder, list) => {
+      safely('Neue Mail', () => this.each(list, (header) => this.arrived(header)))
+    }, true)
+    tb.messages.onUpdated.addListener((header) => {
+      const place = this.placeOf(header)
+      if (place) this.mergeHead(this.headDoc(header, place, false), header.id)
+    })
+    tb.messages.onDeleted.addListener((list) => {
+      safely('Gelöscht', () =>
+        this.each(list, async (header) => {
+          const place = this.placeOf(header)
+          if (place) this.removeMail(this.headDoc(header, place, false).key)
+        }),
+      )
+    })
+    tb.messages.onMoved.addListener((original, moved) => {
+      safely('Verschoben', () => this.carry(original, moved, true))
+    })
+    tb.messages.onCopied.addListener((original, copied) => {
+      safely('Kopiert', () => this.carry(original, copied, false))
+    })
+  }
+
+  private async each(list: TbList, run: (header: TbHeader) => Promise<void> | void): Promise<void> {
+    let page = list
+    for (;;) {
+      for (const header of page.messages) await run(header)
+      if (!page.id) return
+      page = await this.tb.messages.continueList(page.id)
+    }
+  }
+
+  // ---------- Abgleich ----------
+
+  /** Gleicht alles mit Thunderbird ab. Läuft schon ein Abgleich, folgt danach ein weiterer. */
+  async sync(): Promise<void> {
+    this.syncRun += 1
+    if (this.isSyncing) return
+    this.isSyncing = true
+    try {
+      let run = 0
+      while (run !== this.syncRun) {
+        run = this.syncRun
+        this.state = 'abgleich'
+        this.notify()
+        await this.syncOnce()
+      }
+    } finally {
+      this.isSyncing = false
+      this.settle()
+    }
+  }
+
+  /** Gleicht nur die Ordner ab, in denen sich etwas getan hat */
+  private async syncDirty(): Promise<void> {
+    if (this.isSyncing) {
+      // Der laufende Abgleich hat diese Ordner vielleicht schon hinter sich
+      this.syncRun += 1
+      this.dirty.clear()
+      return
+    }
+    const ids = [...this.dirty]
+    this.dirty.clear()
+    const touched = new Set<string>()
+    for (const id of ids) {
+      const place = this.places.get(id)
+      if (!place) continue
+      try {
+        await this.syncFolder(place)
+      } catch (error) {
+        console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
+      }
+      touched.add(this.accountOf.get(id) ?? '')
+    }
+    for (const accountId of touched) {
+      const queue = this.queues.get(accountId)
+      if (!queue) continue
+      this.fillQueue(accountId, queue)
+      this.work(queue)
+    }
+    this.settle()
+  }
+
+  private async syncOnce(): Promise<void> {
+    const { tb } = this
+    const tags = await (tb.messages.tags?.list?.() ??
+      tb.messages.listTags?.() ??
+      Promise.resolve([]))
+    this.tagNames = new Map(tags.map((tag) => [tag.key, tag.tag]))
+    this.accounts = await tb.accounts.list(true)
+    this.firms.own = new Set(
+      this.accounts.flatMap((account) =>
+        account.identities.map((each) => each.email.toLowerCase()),
+      ),
+    )
+    await this.syncContacts()
+    await this.syncCalendar()
+
+    const excluded = new Set(this.settings.excludedAccounts)
+    const wanted = this.accounts.filter(
+      (account) => !excluded.has(account.id) && account.type !== 'nntp',
+    )
+    const folders = new Set<string>()
+    this.places.clear()
+    for (const account of wanted) {
+      const roots = account.rootFolder?.subFolders ?? account.folders ?? []
+      this.walk(account, roots, '', false, folders)
+    }
+    // Ordner und Konten, die es nicht mehr gibt
+    for (const [folderId, keys] of this.byFolder) {
+      if (folders.has(folderId)) continue
+      for (const key of [...keys]) this.removeMail(key)
+      this.byFolder.delete(folderId)
+    }
+    for (const id of [...this.queues.keys()]) {
+      if (!wanted.some((account) => account.id === id)) this.queues.delete(id)
+    }
+    await Promise.all(wanted.map((account) => this.syncAccount(account)))
+  }
+
+  private walk(
+    account: TbAccount,
+    list: readonly TbFolder[],
+    parent: string,
+    isJunkAbove: boolean,
+    out: Set<string>,
+  ): void {
+    for (const folder of list) {
+      const folderId = folder.id ?? `${account.id}:/${folder.path}`
+      const name = parent ? `${parent}/${folder.name ?? ''}` : (folder.name ?? folder.path)
+      const use = folder.specialUse ?? (folder.type ? [folder.type] : [])
+      const isJunk = isJunkAbove || use.some((each) => JUNK.has(each))
+      this.places.set(folderId, { folderId, account: account.name, folder: name, isJunk })
+      this.accountOf.set(folderId, account.id)
+      out.add(folderId)
+      if (folder.subFolders?.length) this.walk(account, folder.subFolders, name, isJunk, out)
+    }
+  }
+
+  private queue(account: TbAccount): Queue {
+    let queue = this.queues.get(account.id)
+    if (!queue) {
+      queue = {
+        status: {
+          id: account.id,
+          name: account.name,
+          phase: 'wartet',
+          done: 0,
+          total: 0,
+          mails: 0,
+          note: '',
+        },
+        texts: [],
+        files: [],
+        urgent: [],
+        isRunning: false,
+        fails: 0,
+      }
+      this.queues.set(account.id, queue)
+    }
+    queue.status.name = account.name
+    return queue
+  }
+
+  private async syncAccount(account: TbAccount): Promise<void> {
+    const queue = this.queue(account)
+    const folders = [...this.places.values()].filter(
+      (place) => this.accountOf.get(place.folderId) === account.id,
+    )
+    // Dasselbe Objekt behalten: Ein laufendes Einlesen schreibt seinen Stand hinein
+    Object.assign(queue.status, { phase: 'liste', done: 0, total: folders.length, note: '' })
+    this.notify()
+    for (const place of folders) {
+      try {
+        await this.syncFolder(place)
+      } catch (error) {
+        console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
+      }
+      queue.status.done += 1
+      this.notify()
+    }
+    this.fillQueue(account.id, queue)
+    this.work(queue)
+  }
+
+  private async syncFolder(place: MailPlace): Promise<void> {
+    const { tb } = this
+    const withFiles = new Set<number>()
+    await this.each(
+      await tb.messages.query({
+        folderId: place.folderId,
+        attachment: true,
+        messagesPerPage: PAGE,
+      }),
+      (header) => void withFiles.add(header.id),
+    )
+    const seen = new Set<string>()
+    await this.each(
+      await tb.messages.query({ folderId: place.folderId, messagesPerPage: PAGE }),
+      (header) => {
+        const doc = this.headDoc(header, place, withFiles.has(header.id))
+        seen.add(doc.key)
+        this.mergeHead(doc, header.id)
+      },
+    )
+    for (const key of [...this.folderKeys(place.folderId)]) {
+      if (!seen.has(key)) this.removeMail(key)
+    }
+    await pause()
+  }
+
+  /** Konto und Ordner zu einer Ordner-Kennung, wie sie im Verzeichnis heissen */
+  placeById(folderId: string): MailPlace | undefined {
+    return this.places.get(folderId)
+  }
+
+  private placeOf(header: TbHeader): MailPlace | undefined {
+    const folder = header.folder
+    if (!folder) return undefined
+    return this.places.get(folder.id ?? `${folder.accountId}:/${folder.path}`)
+  }
+
+  private headDoc(header: TbHeader, place: MailPlace, hasFiles: boolean): Doc {
+    const doc = mailDoc(
+      {
+        headerMessageId: header.headerMessageId,
+        subject: header.subject,
+        author: header.author,
+        recipients: [...header.recipients, ...header.ccList, ...header.bccList],
+        date: header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime(),
+        size: header.size,
+        tags: header.tags.map((key) => this.tagNames.get(key) ?? key),
+        isRead: header.read,
+        isFlagged: header.flagged,
+        isJunk: header.junk,
+      },
+      place,
+      this.firms,
+    )
+    doc.anh = hasFiles
+    return doc
+  }
+
+  /** Neue Kopfdaten; was schon aus dem Text der Mail bekannt ist, bleibt */
+  private mergeHead(doc: Doc, id: number): void {
+    this.ids.set(doc.key, id)
+    const old = this.index.get(doc.key)?.doc
+    if (old?.textDa) {
+      doc.textDa = true
+      doc.anh = old.anh
+      if (old.dateien) doc.dateien = old.dateien
+      if (old.verschl) doc.verschl = true
+      if (old.sign) doc.sign = true
+    } else if (old?.anh) doc.anh = true
+    if (old) doc.titel = fullTitle(doc.titel, old.titel)
+    if (old && sameHead(old, doc) && old.anh === doc.anh) return
+    this.put(doc)
+    if (doc.ref.folderId) this.folderKeys(doc.ref.folderId).add(doc.key)
+    // Die Anhänge tragen Kennzeichen ihrer Mail mit
+    if (old && Boolean(old.junk) !== Boolean(doc.junk)) {
+      for (const file of doc.dateien ?? []) {
+        const child = this.index.get(attachmentKey(doc.key, file.part))?.doc
+        if (child)
+          this.put({ ...attachmentDoc(doc, file), textDa: child.textDa, lesbar: child.lesbar })
+      }
+    }
+  }
+
+  private async arrived(header: TbHeader): Promise<void> {
+    const place = this.placeOf(header)
+    if (!place) return
+    const doc = this.headDoc(header, place, false)
+    this.mergeHead(doc, header.id)
+    const queue = this.queues.get(this.accountOf.get(place.folderId) ?? '')
+    if (!queue) return
+    queue.urgent.push(doc.key)
+    this.work(queue)
+  }
+
+  /** Verschobene und kopierte Mails nehmen ihren Text mit, statt ihn neu zu holen */
+  private async carry(original: TbList, target: TbList, isMove: boolean): Promise<void> {
+    const from: TbHeader[] = []
+    const to: TbHeader[] = []
+    await this.each(original, (header) => void from.push(header))
+    await this.each(target, (header) => void to.push(header))
+    await this.flush()
+    for (const [i, header] of to.entries()) {
+      const place = this.placeOf(header)
+      const source = from[i]
+      const sourcePlace = source ? this.placeOf(source) : undefined
+      const oldKey =
+        source && sourcePlace ? this.headDoc(source, sourcePlace, false).key : undefined
+      const old = oldKey ? this.index.get(oldKey)?.doc : undefined
+      if (place) {
+        const doc = this.headDoc(header, place, Boolean(old?.anh))
+        if (old?.textDa && oldKey) {
+          doc.textDa = true
+          if (old.dateien) doc.dateien = old.dateien
+          if (old.verschl) doc.verschl = true
+          if (old.sign) doc.sign = true
+          this.ids.set(doc.key, header.id)
+          this.put(doc, (await this.store.text(oldKey)) ?? '')
+          this.folderKeys(place.folderId).add(doc.key)
+          for (const file of old.dateien ?? []) {
+            const childKey = attachmentKey(oldKey, file.part)
+            const child = this.index.get(childKey)?.doc
+            if (!child) continue
+            const copy = { ...attachmentDoc(doc, file), textDa: child.textDa, lesbar: child.lesbar }
+            this.put(copy, child.textDa ? ((await this.store.text(childKey)) ?? '') : undefined)
+          }
+        } else this.mergeHead(doc, header.id)
+      }
+      if (isMove && oldKey) this.removeMail(oldKey)
+    }
+  }
+
+  private removeMail(key: string): void {
+    const doc = this.index.get(key)?.doc
+    if (!doc) return
+    for (const file of doc.dateien ?? []) this.drop(attachmentKey(key, file.part))
+    this.drop(key)
+    this.ids.delete(key)
+    if (doc.ref.folderId) this.byFolder.get(doc.ref.folderId)?.delete(key)
+  }
+
+  async syncContacts(): Promise<void> {
+    const books = await this.tb.addressBooks.list(true)
+    const seen = new Set<string>()
+    const byAddress = new Map<string, string>()
+    for (const book of books) {
+      for (const contact of book.contacts ?? []) {
+        if (contact.type !== 'contact') continue
+        const doc = contactDoc({
+          id: contact.id,
+          bookId: book.id,
+          book: book.name,
+          properties: contact.properties,
+        })
+        seen.add(doc.key)
+        const firm = doc.firma[0]
+        if (firm) for (const adr of doc.an) byAddress.set(adr, firm)
+        this.putIfChanged(doc)
+      }
+    }
+    const old = this.firms.byAddress
+    const isSame =
+      old.size === byAddress.size && [...byAddress].every(([adr, firm]) => old.get(adr) === firm)
+    this.firms.byAddress = byAddress
+    this.sweep(['kontakt'], seen)
+    if (!isSame) this.refirm()
+    this.notify()
+  }
+
+  /**
+   * Das Adressbuch nennt andere Firmen als bisher: Mails, Anhänge und Termine bekommen sie
+   * aus ihren Adressen neu, ohne dass Thunderbird gefragt werden muss.
+   */
+  private refirm(): void {
+    for (const { live, doc } of [...this.index.entries]) {
+      if (!live || doc.art === 'kontakt') continue
+      const firma = firmsOf(
+        [doc.vonAdr, ...doc.an.map((each) => parseAddress(each).adr)],
+        this.firms,
+      )
+      if (firma.join('\n') !== doc.firma.join('\n')) this.put({ ...doc, firma })
+    }
+  }
+
+  async syncCalendar(): Promise<void> {
+    const items = await this.tb.searchTools.listItems()
+    const seen = new Set<string>()
+    for (const item of items) {
+      const doc = itemDoc(item, this.firms)
+      seen.add(doc.key)
+      this.putIfChanged(doc)
+    }
+    this.sweep(['termin', 'aufgabe'], seen)
+    this.notify()
+  }
+
+  private putIfChanged(doc: Doc): void {
+    const old = this.index.get(doc.key)?.doc
+    if (old && JSON.stringify(old) === JSON.stringify(doc)) return
+    this.put(doc)
+  }
+
+  /** Entfernt Einträge dieser Arten, die es in Thunderbird nicht mehr gibt */
+  private sweep(arts: readonly Art[], seen: ReadonlySet<string>): void {
+    for (const entry of this.index.entries) {
+      if (entry.live && arts.includes(entry.doc.art) && !seen.has(entry.doc.key))
+        this.drop(entry.doc.key)
+    }
+  }
+
+  // ---------- Fliesstext und Anhänge ----------
+
+  private fillQueue(accountId: string, queue: Queue): void {
+    const texts: Doc[] = []
+    const files: string[] = []
+    let mails = 0
+    for (const entry of this.index.entries) {
+      if (!entry.live) continue
+      const { doc } = entry
+      const folderId = doc.ref.folderId
+      if (!folderId || this.accountOf.get(folderId) !== accountId) continue
+      if (doc.art === 'mail') {
+        mails += 1
+        if (!doc.textDa && !this.failed.has(doc.key)) texts.push(doc)
+      } else if (doc.art === 'anhang' && !doc.textDa && !this.failed.has(doc.key))
+        files.push(doc.key)
+    }
+    // Das Neueste zuerst: Es wird am ehesten gesucht
+    texts.sort((a, b) => a.datum - b.datum)
+    queue.texts = texts.map((doc) => doc.key)
+    queue.files = files
+    queue.fails = 0
+    queue.status.mails = mails
+  }
+
+  /** Holt, was die laufende Suche braucht, vor allem anderen */
+  prioritize(keys: readonly string[]): void {
+    const touched = new Set<Queue>()
+    for (const key of keys) {
+      const doc = this.index.get(key)?.doc
+      const queue = this.queues.get(this.accountOf.get(doc?.ref.folderId ?? '') ?? '')
+      if (!doc || doc.textDa || !queue || this.failed.has(key)) continue
+      queue.urgent.push(key)
+      touched.add(queue)
+    }
+    for (const queue of touched) this.work(queue)
+  }
+
+  private work(queue: Queue): void {
+    if (queue.isRunning) return
+    queue.isRunning = true
+    void this.drain(queue)
+      .catch((error: unknown) => console.error('[Linus-Suche] Einlesen abgebrochen', error))
+      .finally(() => {
+        queue.isRunning = false
+        // Was im letzten Augenblick dazukam, darf nicht liegen bleiben
+        const files = this.settings.readAttachments ? queue.files.length : 0
+        const hasMore = queue.urgent.length + queue.texts.length + files > 0
+        if (hasMore && queue.status.phase !== 'fehler') this.work(queue)
+        else this.settle()
+      })
+  }
+
+  private async drain(queue: Queue): Promise<void> {
+    const { status } = queue
+    const enter = (phase: AccountStatus['phase']) => {
+      if (status.phase === phase) return
+      status.phase = phase
+      status.done = 0
+    }
+    for (;;) {
+      if (this.settings.isPaused) {
+        await pause(400)
+        continue
+      }
+      if (queue.fails >= MAX_FAILS) {
+        status.phase = 'fehler'
+        status.note = 'Der Server antwortet nicht. Beim nächsten Abgleich geht es weiter.'
+        queue.texts = []
+        queue.files = []
+        queue.urgent = []
+        return
+      }
+      const urgent = queue.urgent.pop()
+      const textKey = urgent ?? queue.texts.pop()
+      if (textKey) {
+        if (!urgent) enter('text')
+        const isAttachment = this.index.get(textKey)?.doc.art === 'anhang'
+        const isOk = await (isAttachment ? this.fetchFile(textKey) : this.fetchText(textKey))
+        queue.fails = isOk ? 0 : queue.fails + 1
+        if (!urgent) status.done += 1
+        status.total = status.done + queue.texts.length
+        this.notify()
+        continue
+      }
+      const fileKey = this.settings.readAttachments ? queue.files.pop() : undefined
+      if (!fileKey) break
+      enter('anhang')
+      const isOk = await this.fetchFile(fileKey)
+      queue.fails = isOk ? 0 : queue.fails + 1
+      status.done += 1
+      status.total = status.done + queue.files.length
+      this.notify()
+    }
+    status.phase = 'fertig'
+    status.note = ''
+    status.done = 0
+    status.total = 0
+  }
+
+  private async idOf(doc: Doc): Promise<number | null> {
+    const key = doc.art === 'anhang' ? (doc.mail ?? '') : doc.key
+    const known = this.ids.get(key)
+    if (known !== undefined) return known
+    const { folderId, headerMessageId } = doc.ref
+    if (!folderId || !headerMessageId) return null
+    const found = await this.tb.messages.query({ folderId, headerMessageId })
+    const id = found.messages[0]?.id
+    if (id === undefined) return null
+    this.ids.set(key, id)
+    return id
+  }
+
+  /** Kennung der Mail in dieser Sitzung von Thunderbird, für Aktionen */
+  async messageId(key: string): Promise<number | null> {
+    const doc = this.index.get(key)?.doc
+    return doc ? this.idOf(doc) : null
+  }
+
+  /** Holt den Text einer Mail jetzt, etwa für die Vorschau */
+  fetchNow(key: string): Promise<void> {
+    const doc = this.index.get(key)?.doc
+    if (!doc || doc.textDa) return Promise.resolve()
+    return (doc.art === 'anhang' ? this.fetchFile(key) : this.fetchText(key)).then(() =>
+      this.notify(),
+    )
+  }
+
+  private once(key: string, run: () => Promise<boolean>): Promise<boolean> {
+    const running = this.inFlight.get(key)
+    if (running) return running.then(() => true)
+    const promise = run()
+      .catch((error: unknown) => {
+        console.warn('[Linus-Suche] nicht gelesen', key, error)
+        this.failed.add(key)
+        return false
+      })
+      .finally(() => this.inFlight.delete(key))
+    this.inFlight.set(
+      key,
+      promise.then(() => {}),
+    )
+    return promise
+  }
+
+  private fetchText(key: string): Promise<boolean> {
+    return this.once(key, async () => {
+      const doc = this.index.get(key)?.doc
+      if (!doc || doc.textDa) return true
+      const id = await this.idOf(doc)
+      if (id === null) {
+        this.failed.add(key)
+        return true
+      }
+      const body = readParts(await this.tb.messages.getFull(id, { decrypt: false }))
+      // Inzwischen kann die Mail verschoben oder gelöscht sein
+      const now = this.index.get(key)?.doc
+      if (!now) return true
+      const next: Doc = {
+        ...now,
+        titel: fullTitle(now.titel, body.subject),
+        textDa: true,
+        anh: body.files.length > 0,
+      }
+      if (body.isEncrypted) {
+        next.verschl = true
+        next.anh = now.anh
+      }
+      if (body.isSigned) next.sign = true
+      if (body.files.length) next.dateien = body.files
+      else delete next.dateien
+      this.put(next, body.text)
+      const queue = this.queues.get(this.accountOf.get(next.ref.folderId ?? '') ?? '')
+      for (const file of body.files) {
+        const child = attachmentDoc(next, file)
+        if (isReadable(extensionOf(file.n), file.size)) {
+          this.put(child)
+          queue?.files.push(child.key)
+        } else this.put({ ...child, textDa: true }, '')
+      }
+      return true
+    })
+  }
+
+  private fetchFile(key: string): Promise<boolean> {
+    return this.once(key, async () => {
+      const doc = this.index.get(key)?.doc
+      if (!doc || doc.textDa) return true
+      const id = await this.idOf(doc)
+      if (id === null || !doc.ref.part) {
+        this.failed.add(key)
+        return true
+      }
+      const file = await this.tb.messages.getAttachmentFile(id, doc.ref.part)
+      let text = ''
+      try {
+        if (isReadable(extensionOf(doc.titel), file.size)) {
+          text = await extractText(
+            new Uint8Array(await file.arrayBuffer()),
+            extensionOf(doc.titel),
+            readPdf,
+          )
+        }
+      } catch (error) {
+        // Beschädigt oder mit Passwort: Der Name bleibt zu finden
+        console.warn('[Linus-Suche] Anhang nicht lesbar', doc.titel, error)
+      }
+      const now = this.index.get(key)?.doc
+      if (!now) return true
+      this.put({ ...now, textDa: true, lesbar: text.length > 0, size: now.size || file.size }, text)
+      return true
+    })
+  }
+
+  // ---------- Schreiben und Melden ----------
+
+  private put(doc: Doc, text?: string): void {
+    this.index.put(doc, text)
+    this.removed.delete(doc.key)
+    this.dirtyDocs.set(doc.key, doc)
+    if (text !== undefined && (doc.art === 'mail' || doc.art === 'anhang')) {
+      this.dirtyTexts.set(doc.key, text)
+    }
+    this.touch()
+  }
+
+  private drop(key: string): void {
+    this.index.remove(key)
+    this.dirtyDocs.delete(key)
+    this.dirtyTexts.delete(key)
+    this.removed.add(key)
+    this.touch()
+  }
+
+  private touch(): void {
+    if (this.dirtyDocs.size + this.dirtyTexts.size + this.removed.size >= FLUSH_COUNT) {
+      void this.flush()
+    } else if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => void this.flush(), FLUSH_MS)
+    }
+    this.notify()
+  }
+
+  async flush(): Promise<void> {
+    if (this.flushTimer) clearTimeout(this.flushTimer)
+    this.flushTimer = null
+    if (!this.dirtyDocs.size && !this.dirtyTexts.size && !this.removed.size) return
+    const changes = {
+      docs: [...this.dirtyDocs.values()],
+      texts: [...this.dirtyTexts],
+      removed: [...this.removed],
+    }
+    this.dirtyDocs = new Map()
+    this.dirtyTexts = new Map()
+    this.removed = new Set()
+    try {
+      await this.store.write(changes)
+    } catch (error) {
+      console.error('[Linus-Suche] Verzeichnis nicht gespeichert', error)
+    }
+  }
+
+  private notify(): void {
+    if (this.notifyTimer) return
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null
+      this.onChange()
+    }, NOTIFY_MS)
+  }
+
+  private settle(): void {
+    const isBusy = this.isSyncing || [...this.queues.values()].some((queue) => queue.isRunning)
+    this.state = isBusy ? 'abgleich' : 'bereit'
+    if (!isBusy) void this.flush()
+    this.notify()
+  }
+
+  status(): Status {
+    const counts = Object.fromEntries(ARTEN.map((art) => [art, 0])) as Record<Art, number>
+    let textMissing = 0
+    let filesMissing = 0
+    for (const entry of this.index.entries) {
+      if (!entry.live) continue
+      counts[entry.doc.art] += 1
+      if (entry.doc.art === 'mail' && !entry.doc.textDa) textMissing += 1
+      if (entry.doc.art === 'anhang' && !entry.doc.textDa) filesMissing += 1
+    }
+    return {
+      state: this.settings.isPaused && this.state === 'abgleich' ? 'pause' : this.state,
+      counts,
+      accounts: [...this.queues.values()].map((queue) => ({ ...queue.status })),
+      textMissing,
+      filesMissing,
+      version: this.index.version,
+    }
+  }
+
+  accountList(): AccountInfo[] {
+    return this.accounts
+      .filter((account) => account.type !== 'nntp')
+      .map(({ id, name, type }) => ({ id, name, type }))
+  }
+
+  async applySettings(settings: Settings): Promise<void> {
+    const old = this.settings
+    this.settings = settings
+    const isChanged =
+      old.excludedAccounts.join('\n') !== settings.excludedAccounts.join('\n') ||
+      old.readAttachments !== settings.readAttachments
+    if (isChanged) await this.sync()
+    else this.notify()
+  }
+
+  /** Verwirft das Verzeichnis und liest alles neu ein */
+  async rebuild(): Promise<void> {
+    await this.flush()
+    await this.store.clear()
+    this.index.clear()
+    this.byFolder.clear()
+    this.ids.clear()
+    this.failed.clear()
+    for (const queue of this.queues.values()) {
+      queue.texts = []
+      queue.files = []
+      queue.urgent = []
+    }
+    this.notify()
+    await this.sync()
+  }
+}

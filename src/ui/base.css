@@ -1,0 +1,173 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --pane: #fff;
+  --line: #dde1e6;
+  --ink: #1b1e23;
+  --dim: #5a616c;
+  --acc: #0a58b8;
+  --accbg: #e6f0fd;
+  --sel: #dbe8fb;
+  --hover: #eef1f5;
+  --warn: #7a4f00;
+  --warnbg: #fff3d1;
+  --chip: #eaf2fd;
+  --shadow: #0003;
+  --art-mail: #0a58b8;
+  --art-termin: #12805c;
+  --art-aufgabe: #b45f06;
+  --art-kontakt: #7a3db8;
+  --art-anhang: #6b5d4f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1a1c20;
+    --pane: #22252a;
+    --line: #3a3f47;
+    --ink: #e8eaed;
+    --dim: #a7aeb9;
+    --acc: #7db8ff;
+    --accbg: #1f3350;
+    --sel: #27405f;
+    --hover: #2a2e34;
+    --warn: #ffd27a;
+    --warnbg: #3d3319;
+    --chip: #243347;
+    --shadow: #0009;
+    --art-mail: #7db8ff;
+    --art-termin: #5fd0a6;
+    --art-aufgabe: #f2a65a;
+    --art-kontakt: #c39bf0;
+    --art-anhang: #c2b3a3;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font:
+    13px / 1.35 system-ui,
+    "Segoe UI",
+    sans-serif;
+  color: var(--ink);
+  background: var(--pane);
+  overflow: hidden;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+button:hover {
+  border-color: var(--acc);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.flat {
+  border-color: transparent;
+  background: none;
+}
+button.flat:hover {
+  background: var(--hover);
+}
+button.main {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--pane);
+  font-weight: 600;
+}
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  min-height: 0;
+  color: var(--acc);
+}
+button.link:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+svg.i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -3px;
+}
+svg.i.art {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
+.art-mail {
+  color: var(--art-mail);
+}
+.art-termin {
+  color: var(--art-termin);
+}
+.art-aufgabe {
+  color: var(--art-aufgabe);
+}
+.art-kontakt {
+  color: var(--art-kontakt);
+}
+.art-anhang {
+  color: var(--art-anhang);
+}
+b.h {
+  color: var(--acc);
+  font-weight: 700;
+}
+kbd {
+  font:
+    11px ui-monospace,
+    monospace;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+  background: var(--bg);
+  color: var(--dim);
+}
+.dim {
+  color: var(--dim);
+}
+.cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}

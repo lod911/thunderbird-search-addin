@@ -1,0 +1,114 @@
+[
+  {
+    "namespace": "searchTools",
+    "description": "Was Linus-Suche aus dem Innern von Thunderbird braucht: Termine und Aufgaben lesen, Strg+F übernehmen, Thunderbirds Suchfeld ausblenden.",
+    "functions": [
+      {
+        "name": "listItems",
+        "type": "function",
+        "async": true,
+        "description": "Alle Termine und Aufgaben aller Kalender. Eine Serie zählt als ein Eintrag.",
+        "parameters": []
+      },
+      {
+        "name": "setTaskCompleted",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "calendarId", "type": "string" },
+          { "name": "itemId", "type": "string" },
+          { "name": "isCompleted", "type": "boolean" }
+        ]
+      },
+      {
+        "name": "deleteItem",
+        "type": "function",
+        "async": true,
+        "description": "Löscht einen Termin oder eine Aufgabe und gibt den Eintrag als iCalendar zurück, zum Rückgängigmachen.",
+        "parameters": [
+          { "name": "calendarId", "type": "string" },
+          { "name": "itemId", "type": "string" }
+        ]
+      },
+      {
+        "name": "restoreItem",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "calendarId", "type": "string" },
+          { "name": "ics", "type": "string" },
+          { "name": "isTask", "type": "boolean" }
+        ]
+      },
+      {
+        "name": "openItem",
+        "type": "function",
+        "async": true,
+        "description": "Öffnet den Eintrag in Thunderbirds Dialog.",
+        "parameters": [
+          { "name": "calendarId", "type": "string" },
+          { "name": "itemId", "type": "string" }
+        ]
+      },
+      {
+        "name": "showItem",
+        "type": "function",
+        "async": true,
+        "description": "Springt im Kalender zum Tag des Termins, bei Aufgaben in die Aufgabenliste.",
+        "parameters": [
+          { "name": "calendarId", "type": "string" },
+          { "name": "itemId", "type": "string" }
+        ]
+      },
+      {
+        "name": "openContact",
+        "type": "function",
+        "async": true,
+        "description": "Zeigt den Kontakt im Adressbuch.",
+        "parameters": [{ "name": "contactId", "type": "string" }]
+      },
+      {
+        "name": "currentPlace",
+        "type": "function",
+        "async": true,
+        "description": "Wo der User gerade steht: Ordner, Kalender, Aufgaben oder Adressbuch.",
+        "parameters": []
+      },
+      {
+        "name": "hideAddressBar",
+        "type": "function",
+        "async": true,
+        "description": "Blendet die Zeile mit der Adresse über dem eigenen Tab aus.",
+        "parameters": []
+      },
+      {
+        "name": "setTakeover",
+        "type": "function",
+        "async": true,
+        "description": "Ob Strg+F und Strg+Umschalt+F über den Sammlungen Linus-Suche öffnen.",
+        "parameters": [{ "name": "isOn", "type": "boolean" }]
+      },
+      {
+        "name": "setSearchBarHidden",
+        "type": "function",
+        "async": true,
+        "description": "Blendet Thunderbirds Suchfeld in der oberen Leiste aus oder ein.",
+        "parameters": [{ "name": "isHidden", "type": "boolean" }]
+      }
+    ],
+    "events": [
+      {
+        "name": "onFind",
+        "type": "function",
+        "description": "Strg+F oder Strg+Umschalt+F über einer Sammlung.",
+        "parameters": [{ "name": "place", "type": "any" }]
+      },
+      {
+        "name": "onCalendarChanged",
+        "type": "function",
+        "description": "In einem Kalender hat sich etwas geändert.",
+        "parameters": []
+      }
+    ]
+  }
+]
