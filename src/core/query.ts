@@ -198,10 +198,14 @@ for (const key of CRITERION_KEYS) {
 
 export const criterionOf = (name: string): CriterionKey | undefined => BY_NAME.get(fold(name))
 
+/** Dieses Zeichen vor einem Kriterium schaltet es aus: «#von:mira» bleibt stehen und gilt nicht */
+export const OFF_MARK = '#'
+
 export type Token =
   | { kind: 'wort'; value: string; genau: boolean; start: number; end: number }
   | {
-      kind: 'krit'
+      /** `aus`: ausgeschaltet; es steht in der Eingabe, schränkt aber nicht ein */
+      kind: 'krit' | 'aus'
       key: CriterionKey
       value: string
       genau: boolean
@@ -267,6 +271,8 @@ export function parse(query: string): Token[] {
       continue
     }
     const start = at
+    const isOff = query[at] === OFF_MARK && keyAt(at + 1) !== null
+    if (isOff) at += 1
     const found = keyAt(at)
     if (!found) {
       const word = read(at)
@@ -306,7 +312,7 @@ export function parse(query: string): Token[] {
       }
     }
     out.push({
-      kind: 'krit',
+      kind: isOff ? 'aus' : 'krit',
       key: found.key,
       value: value.value,
       genau: value.genau,
@@ -373,11 +379,23 @@ export const artOf = (value: string): Art | undefined => ART_WORDS[fold(value)]
 export const sameValue = (key: CriterionKey, a: string, b: string): boolean =>
   key === 'art' ? artOf(a) !== undefined && artOf(a) === artOf(b) : fold(a) === fold(b)
 
+/** Schaltet ein Kriterium aus oder wieder ein; es bleibt in der Eingabe stehen */
+export const switchOff = (query: string, token: { kind: Token['kind']; start: number }): string =>
+  token.kind === 'aus'
+    ? query.slice(0, token.start) + query.slice(token.start + OFF_MARK.length)
+    : query.slice(0, token.start) + OFF_MARK + query.slice(token.start)
+
 /** Setzt das Kriterium, oder löst es, wenn es schon da ist: ein Schalter kennt nur «da» oder «weg» */
 export function toggle(query: string, key: CriterionKey, value: string): string {
   for (const token of parse(query)) {
-    if (token.kind !== 'krit' || token.key !== key) continue
+    if (token.kind === 'wort' || token.kind === 'offen' || token.key !== key) continue
     const values = valuesOf(token)
+    if (token.kind === 'aus') {
+      // Ein ausgeschaltetes Kriterium mit genau diesem Wert wird wieder eingeschaltet
+      if (values.length === 1 && sameValue(key, values[0] ?? '', value))
+        return switchOff(query, token)
+      continue
+    }
     if (!values.some((each) => sameValue(key, each, value))) continue
     const rest = values.filter((each) => !sameValue(key, each, value))
     if (!rest.length) return without(query, token)

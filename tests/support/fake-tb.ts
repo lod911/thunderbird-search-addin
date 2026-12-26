@@ -1,0 +1,142 @@
+// Ein Thunderbird für die Tests des Einlesers: Konten, Ordner und Mails im Speicher. Einzelne
+// Mails und Ordner lassen sich stumm schalten (die Antwort kommt nie) oder zum Fehler machen.
+import type { Store } from '../../src/background/store'
+import type { Tb, TbAccount, TbFolder, TbHeader, TbList, TbPart } from '../../src/background/tb'
+
+export interface FakeMail {
+  subject: string
+  body?: string
+  from?: string
+}
+
+export interface FakeFolder {
+  name: string
+  mails: FakeMail[]
+}
+
+export interface FakeAccount {
+  id: string
+  name: string
+  folders: FakeFolder[]
+}
+
+const event = () => ({ addListener: () => {} })
+const never = <T>(): Promise<T> => new Promise<T>(() => {})
+
+export function fakeTb(accounts: FakeAccount[]) {
+  const headers = new Map<number, { header: TbHeader; body: string }>()
+  const byFolder = new Map<string, TbHeader[]>()
+  /** Betreffe, deren Mail nie antwortet */
+  const silent = new Set<string>()
+  /** Namen von Ordnern, deren Liste nie kommt */
+  const silentFolders = new Set<string>()
+  const state = { isDown: false, fullCalls: 0 }
+  let nextId = 1
+
+  const tbAccounts: TbAccount[] = accounts.map((account) => {
+    const subFolders: TbFolder[] = account.folders.map((folder) => {
+      const id = `${account.id}://${folder.name}`
+      const tbFolder: TbFolder = {
+        id,
+        accountId: account.id,
+        path: `/${folder.name}`,
+        name: folder.name,
+      }
+      byFolder.set(
+        id,
+        folder.mails.map((mail, at) => {
+          const header: TbHeader = {
+            id: nextId,
+            date: new Date(Date.UTC(2026, 0, 1 + at)),
+            author: mail.from ?? 'Mira Keller <mira@reisewerk.example>',
+            recipients: ['ben@example.com'],
+            ccList: [],
+            bccList: [],
+            subject: mail.subject,
+            read: true,
+            flagged: false,
+            junk: false,
+            tags: [],
+            folder: tbFolder,
+            headerMessageId: `${nextId}@test`,
+            size: 100,
+          }
+          headers.set(nextId, { header, body: mail.body ?? `Text von ${mail.subject}` })
+          nextId += 1
+          return header
+        }),
+      )
+      return tbFolder
+    })
+    return {
+      id: account.id,
+      name: account.name,
+      type: 'imap',
+      identities: [{ id: `${account.id}-id`, email: 'ben@example.com' }],
+      rootFolder: { id: `${account.id}://`, accountId: account.id, path: '/', subFolders },
+    }
+  })
+
+  const query = async (info: {
+    folderId?: string
+    headerMessageId?: string
+    attachment?: boolean
+  }): Promise<TbList> => {
+    const list = byFolder.get(info.folderId ?? '') ?? []
+    const name = list[0]?.folder?.name ?? ''
+    if (!info.headerMessageId && silentFolders.has(name)) return never()
+    if (info.attachment) return { id: null, messages: [] }
+    const messages = info.headerMessageId
+      ? list.filter((header) => header.headerMessageId === info.headerMessageId)
+      : list
+    return { id: null, messages }
+  }
+
+  const getFull = async (id: number): Promise<TbPart> => {
+    state.fullCalls += 1
+    const mail = headers.get(id)
+    if (!mail) throw new Error('Mail unbekannt')
+    if (silent.has(mail.header.subject)) return never()
+    if (state.isDown) throw new Error('Server nicht erreichbar')
+    return {
+      headers: { subject: [mail.header.subject] },
+      parts: [{ contentType: 'text/plain', body: mail.body }],
+    }
+  }
+
+  const tb = {
+    accounts: { list: async () => tbAccounts },
+    addressBooks: { list: async () => [] },
+    contacts: { onCreated: event(), onUpdated: event(), onDeleted: event() },
+    folders: {
+      onCreated: event(),
+      onRenamed: event(),
+      onMoved: event(),
+      onDeleted: event(),
+      onFolderInfoChanged: event(),
+    },
+    messages: {
+      tags: { list: async () => [] },
+      query,
+      continueList: async (): Promise<TbList> => ({ id: null, messages: [] }),
+      getFull,
+      onNewMailReceived: event(),
+      onUpdated: event(),
+      onDeleted: event(),
+      onMoved: event(),
+      onCopied: event(),
+    },
+    searchTools: { listItems: async () => [], onCalendarChanged: event() },
+  } as unknown as Tb
+
+  return { tb, silent, silentFolders, state }
+}
+
+/** Ein Speicher, der nichts behält: Der Einleser beginnt leer */
+export const fakeStore = (): Store =>
+  ({
+    eachDocs: async () => {},
+    eachTexts: async () => {},
+    write: async () => {},
+    clear: async () => {},
+  }) as unknown as Store

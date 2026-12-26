@@ -3,7 +3,7 @@
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { addAll } from './data'
-import { SearchClient, sleep } from './search-client'
+import { KEY, SearchClient, sleep } from './search-client'
 import { type RunningThunderbird, startThunderbird } from './thunderbird'
 
 let thunderbird: RunningThunderbird
@@ -59,5 +59,133 @@ describe('Aufruf aus einem Schwester-Add-in', () => {
     await sleep(800)
     expect(await client.tabCount()).toBe(2)
     expect(await client.isQuickOpen()).toBe(false)
+  })
+})
+
+/** Der Titel des Knopfs der Attrappe: die letzte Antwort von Linus-Suche oder das zuletzt Empfangene */
+const sisterTitle = () =>
+  client.chrome<string>(`
+    const button = mainWindow().document.querySelector('#unifiedToolbarContent button[extension="calendar-addin@lod911"]');
+    return button?.title || button?.getAttribute('label') || '';`)
+
+/** Schickt den nächsten Aufruf der Attrappe und wartet auf die Antwort mit dieser Nummer */
+const answerOf = async (number: number): Promise<string> => {
+  await callFromSister()
+  const title = await client.waitFor(`Antwort ${number}`, async () => {
+    const now = await sisterTitle()
+    return now.startsWith(`Antwort ${number}:`) ? now : null
+  })
+  return title.replace(/^Antwort \d+: /, '')
+}
+
+describe('Befehls-Gespräch: Linus-Suche antwortet', () => {
+  it('nennt ihre Befehle, damit sie im Befehlsmenü der anderen stehen', async () => {
+    const reply = JSON.parse(await answerOf(5)) as { name: string; commands: { id: string }[] }
+    expect(reply.name).toBe('Linus-Suche')
+    expect(reply.commands.map((command) => command.id)).toEqual([
+      'search',
+      'quick',
+      'new-tab',
+      'settings',
+    ])
+  })
+
+  it('führt einen Befehl aus und sagt, ob es ihn gibt', async () => {
+    expect(JSON.parse(await answerOf(6))).toEqual({ ok: true })
+    await client.waitFor('dritter Such-Tab', async () => (await client.tabCount()) === 3)
+    expect(JSON.parse(await answerOf(7))).toEqual({ ok: false })
+    expect(await client.tabCount()).toBe(3)
+  })
+})
+
+describe('Einstellungs-Gespräch: Linus-Suche antwortet', () => {
+  it('beschreibt ihre Einstellungen in Abschnitten', async () => {
+    const reply = JSON.parse(await answerOf(8)) as { name: string; sections: { title: string }[] }
+    expect(reply.name).toBe('Linus-Suche')
+    expect(reply.sections.map((section) => section.title)).toEqual([
+      'Bedienung',
+      'Obere Leiste',
+      'Aussehen',
+      'Verzeichnis',
+    ])
+  })
+
+  it('eine Änderung von aussen wirkt sofort, ein falscher Wert nicht', async () => {
+    expect(await client.isSearchBarVisible()).toBe(true)
+    expect(JSON.parse(await answerOf(9))).toMatchObject({ changed: true })
+    await client.waitFor('Suchfeld weg', async () => !(await client.isSearchBarVisible()))
+    expect(JSON.parse(await answerOf(10))).toMatchObject({ changed: false })
+    expect(await client.isSearchBarVisible()).toBe(false)
+    expect(JSON.parse(await answerOf(11))).toMatchObject({ changed: true })
+    await client.waitFor('Suchfeld da', () => client.isSearchBarVisible())
+  })
+})
+
+describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab', () => {
+  it('die Einstellungen des anderen Add-ins stehen als eigene Lasche da und lassen sich ändern', async () => {
+    await client.waitForSearchTab()
+    await client.click('.searchbar button[title="Einstellungen"]')
+    await client.waitForText('.dialog .tabs', 'Linus-Kalender')
+    expect(await client.texts('.dialog .tabs button')).toEqual(['Linus-Suche', 'Linus-Kalender'])
+    await client.click('.dialog .tabs button', 'Linus-Kalender')
+    await client.waitForText('.dialog label', 'Wochennummern zeigen')
+    await client.screenshot('60-einstellungen-geschwister.png')
+    await client.click('.dialog label', 'Wochennummern zeigen')
+    await client.waitFor('angekommen', async () =>
+      (await sisterTitle()).includes('"key":"weekNumbers","value":true'),
+    )
+    // Der Stand kommt vom anderen Add-in zurück: Nach dem Wiederöffnen steht der Haken noch
+    await client.click('.dialog button[aria-label="Schliessen"]')
+    await client.click('.searchbar button[title="Einstellungen"]')
+    await client.click('.dialog .tabs button', 'Linus-Kalender')
+    await client.waitFor('Haken steht', () =>
+      client.page<boolean>(
+        `return [...content.document.querySelectorAll('.dialog label')].some((label) => label.textContent.includes('Wochennummern') && label.querySelector('input').checked)`,
+      ),
+    )
+    await client.click('.dialog button[aria-label="Schliessen"]')
+  })
+
+  it('das Befehlsmenü zeigt die Befehle aller Add-ins und führt den gewählten dort aus', async () => {
+    await client.click('.searchbar button.cmd')
+    await client.waitForText('.dialog.commands .it', 'Neuer Termin')
+    const lines = await client.texts('.dialog.commands .it')
+    expect(
+      lines.some((line) => line.includes('Direkt suchen') && line.includes('Linus-Suche')),
+    ).toBe(true)
+    expect(
+      lines.some((line) => line.includes('Neuer Termin') && line.includes('Linus-Kalender')),
+    ).toBe(true)
+    await client.screenshot('61-befehle.png')
+    await client.fill('.dialog.commands input', 'aufgaben')
+    await client.waitFor(
+      'gefiltert',
+      async () => (await client.count('.dialog.commands .it')) === 1,
+    )
+    await client.click('.dialog.commands .it', 'Linus-Aufgaben öffnen')
+    await client.waitFor('ausgeführt', async () =>
+      (await sisterTitle()).includes('"type":"runCommand","id":"open-tasks"'),
+    )
+    expect(await client.count('.dialog.commands')).toBe(0)
+  })
+
+  it('Strg+Umschalt+P öffnet das Befehlsmenü im Such-Tab', async () => {
+    await client.focusPage('input.q')
+    await client.keys(['p'], [KEY.control, KEY.shift])
+    await client.waitFor('Befehle', async () => (await client.count('.dialog.commands')) === 1)
+    await client.page(`
+      content.document.querySelector('.dialog.commands input').dispatchEvent(
+        new content.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`)
+    await client.waitFor('zu', async () => (await client.count('.dialog.commands')) === 0)
+  })
+
+  it('ein Termin wird am Ort gezeigt: Linus-Suche bittet das Kalender-Add-in darum', async () => {
+    await client.search('abflug')
+    await client.waitForTitles(['Abflug Tirana'])
+    await client.click('.row.entry', 'Abflug Tirana')
+    await client.waitForText('.preview .acts', 'Im Kalender')
+    await client.click('.preview .acts button', 'Im Kalender')
+    await client.waitFor('gezeigt', async () => (await sisterTitle()).includes('"type":"showItem"'))
+    expect(await sisterTitle()).toContain('"target":"calendar"')
   })
 })

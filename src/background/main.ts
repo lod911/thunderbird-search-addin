@@ -1,7 +1,14 @@
 // Hintergrund von Linus-Suche: hält das Suchverzeichnis im Speicher, liest ein, beantwortet die
 // Fragen der Suchseiten und öffnet Such-Tab und Schnellfeld. Er läuft dauernd (Manifest V2,
 // `persistent`), damit das Verzeichnis beim ersten Tastendruck schon da ist.
+import {
+  createCommandsBridge,
+  OWN_COMMANDS,
+  type OwnCommandId,
+} from '../core/commands/conversation'
 import { criterionText } from '../core/query'
+import { describeSettings, withSetting } from '../core/settings/describe'
+import { withTimeout } from '../core/sync-log'
 import {
   type CallName,
   type Calls,
@@ -10,16 +17,31 @@ import {
   type Reply,
   type Request,
   type Settings,
+  type SettingsGroup,
 } from '../shared/protocol'
-import { Actions } from './actions'
+import { Actions, type AskAddon } from './actions'
 import { Indexer } from './indexer'
+import { loadMailView } from './mail-view'
 import { Session } from './session'
+import { createSettingsBridge } from './settings-bridge'
+import {
+  changeSiblingSetting,
+  loadSiblingCommands,
+  loadSiblingSettings,
+  runSiblingCommand,
+} from './siblings'
 import { Store } from './store'
-import { type Place, type TbPort, tb } from './tb'
+import { type Place, type QuickDetails, type QuickPlace, type TbPort, tb } from './tb'
 
 const SEARCH_PAGE = 'search/search.html'
 const QUICK_PAGE = 'quick/quick.html'
 const QUICK_SIZE = { width: 760, height: 520 }
+/** So lange darf ein anderes Linus-Add-in für eine Antwort brauchen */
+const ASK_MS = 1500
+
+const ownName = (): string => tb.i18n.getMessage('extensionName')
+const safely = (name: string, run: () => Promise<void>) =>
+  void run().catch((error: unknown) => console.error(`[Linus-Suche] ${name}`, error))
 
 async function loadSettings(): Promise<Settings> {
   const stored = (await tb.storage.local.get('settings')).settings
@@ -27,12 +49,31 @@ async function loadSettings(): Promise<Settings> {
 }
 
 let settings = await loadSettings()
-await tb.searchTools.setTakeover(settings.takeCtrlF)
-await tb.searchTools.setSearchBarHidden(settings.hideSearchBar)
+
+/** Richtet am Hauptfenster ein, was die Einstellungen sagen: Tasten, Leiste, Ausgeblendetes */
+async function applyChrome(): Promise<void> {
+  const all = await tb.commands.getAll().catch(() => [])
+  await tb.searchTools.setChrome({
+    takeCtrlF: settings.takeCtrlF,
+    forceQuickKey: settings.forceQuickKey,
+    quickKey: all.find((command) => command.name === 'quick-search')?.shortcut ?? '',
+    hideSearchBar: settings.hideSearchBar,
+    hideQuickFilter: settings.hideQuickFilter,
+    hideSearchMenus: settings.hideSearchMenus,
+    showQuickField: settings.showQuickField,
+    showQuickButton: settings.showQuickButton,
+    showSearchButton: settings.showSearchButton,
+  })
+}
+await applyChrome()
+tb.commands.onChanged?.addListener(() => safely('Tastenkürzel', applyChrome))
+
+const askAddon: AskAddon = (addonId, message) =>
+  withTimeout(tb.runtime.sendMessage(addonId, message), ASK_MS)
 
 const store = await Store.open()
 const indexer = new Indexer(tb, store, settings)
-const actions = new Actions(tb, indexer)
+const actions = new Actions(tb, indexer, askAddon)
 const textCache = new Map<string, string>()
 
 interface Client {
@@ -41,6 +82,9 @@ interface Client {
   version: number
 }
 const clients = new Set<Client>()
+const pushAll = (reply: Reply): void => {
+  for (const client of clients) client.port.postMessage(reply)
+}
 
 indexer.onChange = () => {
   const status = indexer.status()
@@ -52,6 +96,22 @@ indexer.onChange = () => {
     }
   }
 }
+
+/** Speichert und wendet an, gleich ob die Änderung aus dem eigenen Dialog oder von aussen kommt */
+async function saveSettings(next: Settings): Promise<void> {
+  settings = next
+  await tb.storage.local.set({ settings })
+  await applyChrome()
+  pushAll({ push: 'settings', settings })
+  safely('Einstellungen', () => indexer.applySettings(settings))
+}
+
+const describeContext = () => ({ accounts: indexer.accountList() })
+const ownSettings = (): SettingsGroup => ({
+  addonId: null,
+  name: ownName(),
+  sections: describeSettings(settings, describeContext()),
+})
 
 // ---------- Such-Tab und Schnellfeld ----------
 
@@ -82,107 +142,163 @@ function scopeOf(place: Place): string {
   }
 }
 
-async function openSearch(query: string, isNew: boolean): Promise<void> {
-  if (!isNew) {
-    for (const client of clients) {
-      const tab = client.port.sender?.tab
-      if (tab?.id === undefined || !tab.url?.includes(SEARCH_PAGE)) continue
-      await tb.tabs.update(tab.id, { active: true })
-      if (tab.windowId !== undefined) await tb.windows.update(tab.windowId, { focused: true })
-      client.port.postMessage({ push: 'query', query } satisfies Reply)
-      return
-    }
+/** Der offene Such-Tab, falls es einen gibt */
+function searchClient(): Client | null {
+  for (const client of clients) {
+    const tab = client.port.sender?.tab
+    if (tab?.id !== undefined && tab.url?.includes(SEARCH_PAGE)) return client
   }
+  return null
+}
+
+async function showTab(client: Client): Promise<void> {
+  const tab = client.port.sender?.tab
+  if (tab?.id === undefined) return
+  await tb.tabs.update(tab.id, { active: true })
+  if (tab.windowId !== undefined) await tb.windows.update(tab.windowId, { focused: true })
+}
+
+async function createTab(url: string): Promise<void> {
   const [main] = await tb.windows.getAll({ windowTypes: ['normal'] })
   const last = await tb.windows.getLastFocused().catch(() => null)
   const windowId = last?.type === 'normal' ? last.id : main?.id
-  await tb.tabs.create({ url: searchUrl(query), active: true, ...(windowId ? { windowId } : {}) })
+  await tb.tabs.create({ url, active: true, ...(windowId ? { windowId } : {}) })
   if (windowId !== undefined) await tb.windows.update(windowId, { focused: true })
 }
 
-let quickWindow: number | null = null
+async function openSearch(query: string, isNew: boolean): Promise<void> {
+  const open = isNew ? null : searchClient()
+  if (!open) return createTab(searchUrl(query))
+  await showTab(open)
+  open.port.postMessage({ push: 'query', query } satisfies Reply)
+}
+
+async function openSettings(): Promise<void> {
+  const open = searchClient()
+  if (!open) return createTab(`${tb.runtime.getURL(SEARCH_PAGE)}?einstellungen=1`)
+  await showTab(open)
+  open.port.postMessage({ push: 'open-settings' } satisfies Reply)
+}
+
+let quick: { id: number; area: QuickPlace['area'] } | null = null
+let isQuickOpening = false
 tb.windows.onRemoved.addListener((id) => {
-  if (id === quickWindow) quickWindow = null
+  if (id === quick?.id) quick = null
 })
 
-/** Das Schnellfeld: ein kleines Fenster über Thunderbird, nur eine Eingabe und die besten Treffer */
-async function openQuick(): Promise<void> {
-  if (quickWindow !== null) {
-    try {
-      await tb.windows.update(quickWindow, { focused: true })
-      return
-    } catch {
-      quickWindow = null
-    }
+/** Taste und Befehl können denselben Druck zweimal melden: Der zweite Ruf fällt weg */
+async function openQuick(details?: QuickDetails): Promise<void> {
+  if (isQuickOpening) return
+  isQuickOpening = true
+  try {
+    await showQuick(details)
+  } finally {
+    isQuickOpening = false
   }
-  const parent = await tb.windows.getLastFocused().catch(() => null)
-  const left = Math.round((parent?.left ?? 0) + ((parent?.width ?? 1200) - QUICK_SIZE.width) / 2)
-  const top = Math.round(
-    (parent?.top ?? 0) + Math.max(60, ((parent?.height ?? 800) - QUICK_SIZE.height) / 4),
-  )
+}
+
+/**
+ * Das Schnellfeld: ein kleines Fenster über Thunderbird, nur eine Eingabe und die besten Treffer.
+ * Es sucht zuerst im Bereich, in dem der User steht; kommt der Ruf vom Suchfeld der oberen
+ * Leiste, öffnet es sich an dessen Stelle.
+ */
+async function showQuick(details?: QuickDetails): Promise<void> {
+  // Steht das Schnellfeld selbst vorn, gilt weiter der Ort, von dem aus es geöffnet wurde
+  const front = await tb.windows.getLastFocused().catch(() => null)
+  if (quick && front?.id === quick.id) return
+  const place = details ?? (await tb.searchTools.quickPlace())
+  if (quick) {
+    const { id, area } = quick
+    if (area === place.area) {
+      const isShown = await tb.windows.update(id, { focused: true }).then(
+        () => true,
+        () => false,
+      )
+      if (isShown) return
+    } else {
+      await tb.windows.remove(id).catch(() => {})
+    }
+    quick = null
+  }
+  const parent = front?.type === 'normal' ? front : (await tb.windows.getAll())[0]
+  const anchor = details?.anchor
+  const left = anchor
+    ? Math.max(0, Math.round(anchor.left + (anchor.width - QUICK_SIZE.width) / 2))
+    : Math.round((parent?.left ?? 0) + ((parent?.width ?? 1200) - QUICK_SIZE.width) / 2)
+  const top = anchor
+    ? Math.round(anchor.top)
+    : Math.round(
+        (parent?.top ?? 0) + Math.max(60, ((parent?.height ?? 800) - QUICK_SIZE.height) / 4),
+      )
+  const params = new URLSearchParams({ in: place.area, label: place.label })
   const created = await tb.windows.create({
-    url: tb.runtime.getURL(QUICK_PAGE),
+    url: `${tb.runtime.getURL(QUICK_PAGE)}?${params}`,
     type: 'popup',
     allowScriptsToClose: true,
     left,
     top,
     ...QUICK_SIZE,
   })
-  quickWindow = created.id ?? null
+  quick = created.id === undefined ? null : { id: created.id, area: place.area }
 }
 
-const safely = (name: string, run: () => Promise<void>) =>
-  void run().catch((error: unknown) => console.error(`[Linus-Suche] ${name}`, error))
+const openSearchHere = async (): Promise<void> =>
+  openSearch(scopeOf(await tb.searchTools.currentPlace()), false)
+
+const OWN_RUN: Record<OwnCommandId, () => Promise<void>> = {
+  search: openSearchHere,
+  quick: () => openQuick(),
+  'new-tab': () => openSearch('', true),
+  settings: openSettings,
+}
 
 tb.searchTools.onFind.addListener((place) => {
   safely('Strg+F', () => openSearch(scopeOf(place), false))
 })
-tb.browserAction.onClicked.addListener(() => safely('Schnellfeld', openQuick))
+tb.searchTools.onQuick.addListener((details) => {
+  safely('Schnellfeld', () => openQuick(details))
+})
 tb.commands.onCommand.addListener((command) => {
-  if (command === 'quick-search') safely('Schnellfeld', openQuick)
-  if (command === 'new-search-tab') safely('Such-Tab', () => openSearch('', true))
-  if (command === 'open-search') {
-    safely('Such-Tab', async () => openSearch(scopeOf(await tb.searchTools.currentPlace()), false))
-  }
+  if (command === 'quick-search') safely('Schnellfeld', () => openQuick())
+  if (command === 'new-search-tab') safely('Such-Tab', OWN_RUN['new-tab'])
+  if (command === 'open-search') safely('Such-Tab', openSearchHere)
 })
 
-// Die Schwester-Add-ins können die Suche öffnen, etwa aus ihrem Befehlsmenü (Strg+Umschalt+P):
-// runtime.sendMessage('search-addin@lod911', { linusSuche: 'search' | 'quick' | 'new-tab', query? })
-const SISTERS = new Set(['calendar-addin@lod911', 'mail-addin@lod911', 'mail-viewer-addin@lod911'])
-tb.runtime.onMessageExternal.addListener((message, sender) => {
-  if (!SISTERS.has(sender.id ?? '')) return undefined
+// ---------- Gespräche mit den anderen Linus-Add-ins ----------
+
+const answerSettings = createSettingsBridge({
+  name: ownName,
+  loadSettings: () => settings,
+  saveSettings,
+  context: describeContext,
+})
+const answerCommands = createCommandsBridge({ name: ownName, run: (id) => OWN_RUN[id]() })
+
+/** Die ältere Form: { linusSuche: 'search' | 'quick' | 'new-tab', query? } */
+function answerLegacy(message: unknown): Promise<unknown> | undefined {
   const { linusSuche, query } = (message ?? {}) as { linusSuche?: unknown; query?: unknown }
   const text = typeof query === 'string' ? query.slice(0, 500) : null
   const run =
     linusSuche === 'quick'
-      ? openQuick
+      ? OWN_RUN.quick
       : linusSuche === 'new-tab'
         ? () => openSearch(text ?? '', true)
         : linusSuche === 'search'
-          ? async () => openSearch(text ?? scopeOf(await tb.searchTools.currentPlace()), false)
+          ? () => (text === null ? openSearchHere() : openSearch(text, false))
           : null
   if (!run) return undefined
   safely('Aufruf eines Schwester-Add-ins', run)
   return Promise.resolve({ ok: true })
-})
-
-await tb.menus.removeAll()
-const MENU: [string, () => Promise<void>][] = [
-  ['menuSearch', async () => openSearch(scopeOf(await tb.searchTools.currentPlace()), false)],
-  ['menuQuick', openQuick],
-  ['menuNewTab', () => openSearch('', true)],
-  [
-    'menuSettings',
-    async () =>
-      void (await tb.tabs.create({ url: `${tb.runtime.getURL(SEARCH_PAGE)}?einstellungen=1` })),
-  ],
-]
-for (const [id] of MENU) {
-  tb.menus.create({ id, title: tb.i18n.getMessage(id), contexts: ['browser_action'] })
 }
-tb.menus.onClicked.addListener((info) => {
-  const run = MENU.find(([id]) => id === info.menuItemId)?.[1]
-  if (run) safely('Menü', run)
+
+const SISTERS = new Set(['calendar-addin@lod911', 'mail-addin@lod911', 'mail-viewer-addin@lod911'])
+tb.runtime.onMessageExternal.addListener((message, sender) => {
+  if (!SISTERS.has(sender.id ?? '')) return undefined
+  return (
+    answerSettings(message, sender.id) ??
+    answerCommands(message, sender.id) ??
+    answerLegacy(message)
+  )
 })
 
 // ---------- Fragen der Seiten ----------
@@ -204,19 +320,38 @@ const handlers: Handlers = {
   act: (input, client) => actions.run(input.action, input.key, client.port.sender?.tab?.id),
   undo: (input) => actions.undo(input.token),
   messageId: (input) => indexer.messageId(input.key),
+  mailView: (input) => loadMailView(tb, indexer, input.key),
   status: () => indexer.status(),
+  syncLog: () => indexer.log.list(),
   settings: () => settings,
   setSettings: async (input) => {
-    settings = { ...settings, ...input }
-    await tb.storage.local.set({ settings })
-    await tb.searchTools.setTakeover(settings.takeCtrlF)
-    await tb.searchTools.setSearchBarHidden(settings.hideSearchBar)
-    safely('Einstellungen', () => indexer.applySettings(settings))
+    await saveSettings({ ...settings, ...input })
     return settings
+  },
+  allSettings: async () => [ownSettings(), ...(await loadSiblingSettings(askAddon))],
+  changeSetting: async ({ addonId, key, value }) => {
+    if (addonId !== null) return changeSiblingSetting(askAddon, addonId, key, value)
+    const changed = withSetting(settings, describeContext(), key, value)
+    if (changed) await saveSettings(changed)
+    return ownSettings()
+  },
+  allCommands: async () => [
+    { addonId: null, name: ownName(), commands: OWN_COMMANDS },
+    ...(await loadSiblingCommands(askAddon)),
+  ],
+  runCommand: async ({ addonId, id }) => {
+    if (addonId !== null) return runSiblingCommand(askAddon, addonId, id)
+    const run = OWN_COMMANDS.some((command) => command.id === id)
+      ? OWN_RUN[id as OwnCommandId]
+      : null
+    if (run) safely('Befehl', run)
+    return run !== null
   },
   accounts: () => indexer.accountList(),
   control: (input) => {
-    safely('Verzeichnis', () => (input.what === 'rebuild' ? indexer.rebuild() : indexer.sync()))
+    if (input.what === 'retry') indexer.retryFailed()
+    else
+      safely('Verzeichnis', () => (input.what === 'rebuild' ? indexer.rebuild() : indexer.sync()))
     return null
   },
   openTab: async (input) => {

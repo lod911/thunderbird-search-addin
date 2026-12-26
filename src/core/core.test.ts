@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { arrange, facets, reasons, SearchIndex, snippet } from './engine'
+import { ALL_CLOSED, arrange, facets, reasons, SearchIndex, snippet, toggleGroup } from './engine'
 import { fold, loose, pieces, RANK, rank } from './fuzzy'
-import { append, criterionOf, dateTest, parse, toggle, without, withoutKey } from './query'
+import {
+  append,
+  criterionOf,
+  dateTest,
+  parse,
+  switchOff,
+  toggle,
+  without,
+  withoutKey,
+} from './query'
 import { applySuggestion, suggest } from './suggest'
 import type { Doc } from './types'
 
@@ -213,6 +222,54 @@ describe('Eingabe zerlegen', () => {
     const [first] = parse('von:a x')
     expect(first && without('von:a x', first)).toBe('x')
     expect(withoutKey('ordner:a x ordner:b konto:c', 'ordner')).toBe('x konto:c')
+  })
+})
+
+describe('Kriterien ausschalten, ohne sie zu löschen', () => {
+  it('ein «#» vor dem Kriterium schaltet es aus; es bleibt in der Eingabe stehen', () => {
+    expect(parse('#von:mira albanien')).toMatchObject([
+      { kind: 'aus', key: 'von', value: 'mira', start: 0, end: 9 },
+      { kind: 'wort', value: 'albanien' },
+    ])
+    expect(parse('#datum:letzte woche x')).toMatchObject([
+      { kind: 'aus', key: 'datum', value: 'letzte woche' },
+      { kind: 'wort', value: 'x' },
+    ])
+  })
+
+  it('ein «#» vor etwas anderem bleibt Text', () => {
+    expect(parse('#123 #foo:bar # von:a')).toMatchObject([
+      { kind: 'wort', value: '#123' },
+      { kind: 'wort', value: '#foo:bar' },
+      { kind: 'wort', value: '#' },
+      { kind: 'krit', key: 'von' },
+    ])
+  })
+
+  it('switchOff schaltet aus und wieder ein', () => {
+    const query = 'albanien von:mira anhang:ja'
+    const token = parse(query)[1]
+    const off = token ? switchOff(query, token) : ''
+    expect(off).toBe('albanien #von:mira anhang:ja')
+    const again = parse(off)[1]
+    expect(again && switchOff(off, again)).toBe(query)
+  })
+
+  it('ein ausgeschaltetes Kriterium schränkt die Suche nicht ein', () => {
+    const index = sample()
+    const count = (query: string) => index.search(query, { fz: false, now: NOW }).hits.length
+    expect(count('art:termin')).toBeLessThan(count(''))
+    expect(count('#art:termin')).toBe(count(''))
+    expect(count('#art:termin albanien')).toBe(count('albanien'))
+  })
+
+  it('der Schalter links schaltet ein ausgeschaltetes Kriterium wieder ein, statt es doppelt zu setzen', () => {
+    expect(toggle('#art:mail x', 'art', 'mail')).toBe('art:mail x')
+    expect(toggle('#art:mail x', 'art', 'termin')).toBe('#art:mail x art:termin ')
+  })
+
+  it('«Überall suchen» nimmt auch ausgeschaltete Kriterien des Suchraums weg', () => {
+    expect(withoutKey('#ordner:a x ordner:b', 'ordner')).toBe('x ')
   })
 })
 
@@ -511,6 +568,23 @@ describe('Schalter, Gruppen, Begründung', () => {
     expect(rows).toHaveLength(5)
   })
 
+  it('«Alle zuklappen» schliesst jede Gruppe; eine einzelne lässt sich danach wieder öffnen', () => {
+    const index = sample()
+    const grouped = (closed: string[]) =>
+      arrange(index.search('', { fz: false, now: NOW }), index, null, 'art', new Set(closed))
+    const all = grouped([ALL_CLOSED])
+    expect(all.every((row) => row.kind === 'group' && !row.isOpen)).toBe(true)
+    expect(all.length).toBeGreaterThan(1)
+    const one = grouped(toggleGroup([ALL_CLOSED], 'Mails'))
+    expect(one.filter((row) => row.kind === 'group' && row.isOpen)).toEqual([
+      { kind: 'group', name: 'Mails', count: 4, isOpen: true },
+    ])
+    expect(one.filter((row) => row.kind === 'entry')).toHaveLength(4)
+    // Ohne «alle zu» heisst derselbe Klick: diese eine Gruppe schliessen, und wieder öffnen
+    expect(toggleGroup([], 'Mails')).toEqual(['Mails'])
+    expect(toggleGroup(['Mails'], 'Mails')).toEqual([])
+  })
+
   it('nennt die Felder der Fundstelle', () => {
     const index = sample()
     const result = index.search('tirana', { fz: false, now: NOW })
@@ -556,6 +630,48 @@ describe('Vorschlagsmenü', () => {
       hint: 'Jonas Wyss · Reisewerk',
     })
     expect(suggest('anhang:ja', 9, vocab, [])).toEqual([])
+  })
+
+  describe('auf Verlangen (Strg+Leertaste)', () => {
+    const all = (query: string, caret = query.length) => suggest(query, caret, vocab, [], true)
+    const criteria = (list: ReturnType<typeof suggest>) =>
+      list.filter((each) => each.group === 'Kriterien').map((each) => each.text)
+
+    it('listet alle Kriterien, auch wenn schon etwas im Feld steht', () => {
+      const typed = criteria(all('offerte '))
+      expect(typed).toEqual(criteria(suggest('', 0, vocab, [])))
+      expect(typed).toContain('von:')
+      expect(typed).toContain('anhang:')
+      expect(typed.length).toBeGreaterThan(15)
+    })
+
+    it('zeigt «Enger suchen» zu den Wörtern der Eingabe, ohne dass getippt wird', () => {
+      const list = all('reisewerk offerte ')
+      const narrow = list.filter((each) => each.group === 'Enger suchen')
+      expect(narrow.map((each) => each.text)).toContain('firma:Reisewerk')
+      // «Enger suchen» steht vor der langen Liste der Kriterien
+      expect(list[0]?.group).toBe('Enger suchen')
+      const firm = narrow.find((each) => each.text === 'firma:Reisewerk')
+      expect(firm && applySuggestion('reisewerk offerte ', firm).query).toBe(
+        'firma:Reisewerk offerte ',
+      )
+    })
+
+    it('setzt ein Kriterium an der Stelle des Cursors ein, mit Abstand zum Wort davor', () => {
+      const at = (query: string, caret: number) => {
+        const von = all(query, caret).find((each) => each.text === 'von:')
+        return von && applySuggestion(query, von)
+      }
+      expect(at('offerte', 7)).toEqual({ query: 'offerte von:', caret: 12 })
+      expect(at('offerte ', 8)).toEqual({ query: 'offerte von:', caret: 12 })
+      // Was dahinter steht, bleibt ein eigenes Stück
+      expect(at('offerte anhang:ja', 8)).toEqual({ query: 'offerte von: anhang:ja', caret: 12 })
+      expect(at('', 0)).toEqual({ query: 'von:', caret: 4 })
+    })
+
+    it('bietet in einem Kriterium weiterhin dessen Werte an', () => {
+      expect(all('konto:').map((each) => each.text)).toEqual(['konto:"Altes Konto"', 'konto:Büro'])
+    })
   })
 
   it('setzt den Vorschlag an die Stelle des getippten Stücks', () => {

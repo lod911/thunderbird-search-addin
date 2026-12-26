@@ -16,29 +16,198 @@ var { ExtensionSupport } = ChromeUtils.importESModule(
 const MAIN_WINDOW = 'chrome://messenger/content/messenger.xhtml'
 const LISTENER_ID = 'search-addin@lod911/find'
 
-/** Vor dem Hintergrundskript bekannt, damit beim Start nichts aufblitzt */
-const HIDE_PREF = 'extensions.search-addin.hideSearchBar'
-const TAKE_PREF = 'extensions.search-addin.takeCtrlF'
+/**
+ * Was am Hauptfenster eingerichtet ist, als JSON. Vor dem Hintergrundskript bekannt, damit beim
+ * Start nichts aufblitzt.
+ */
+const CHROME_PREF = 'extensions.search-addin.chrome'
+const OLD_PREFS = ['extensions.search-addin.hideSearchBar', 'extensions.search-addin.takeCtrlF']
 
-// Ändert Thunderbird diesen Namen, bleibt das Suchfeld sichtbar; das stört niemanden
-const SEARCH_BAR = '#unifiedToolbarContent > [item-id="search-bar"]'
+const DEFAULT_CHROME = {
+  takeCtrlF: true,
+  forceQuickKey: true,
+  quickKey: 'Ctrl+Shift+Space',
+  hideSearchBar: false,
+  hideQuickFilter: false,
+  hideSearchMenus: false,
+  showQuickField: true,
+  showQuickButton: true,
+  showSearchButton: true,
+}
 
-const sheetFor = (selectors) => {
-  const css = `@-moz-document url-prefix("chrome://messenger/") {
-    ${selectors} { display: none !important; }
-  }`
+function readChrome() {
+  try {
+    return { ...DEFAULT_CHROME, ...JSON.parse(Services.prefs.getStringPref(CHROME_PREF, '{}')) }
+  } catch {
+    return { ...DEFAULT_CHROME }
+  }
+}
+
+// Thunderbirds eigene Suche, je Einstellung: im Hauptfenster und in der Ansicht mit den Ordnern.
+// Ändert Thunderbird einen dieser Namen, bleibt der Teil sichtbar; das stört niemanden.
+const HIDDEN_PARTS = {
+  hideSearchBar: { main: ['#unifiedToolbarContent > [item-id="search-bar"]'], pane: [] },
+  hideQuickFilter: {
+    main: [
+      '#unifiedToolbarContent > [item-id="quick-filter-bar"]',
+      '#appmenu_quickFilterBar',
+      '#view_toolbars_popup_quickFilterBar',
+    ],
+    pane: ['#quick-filter-bar', '#threadPaneQuickFilterButton'],
+  },
+  hideSearchMenus: {
+    main: ['#searchMailCmd', '#glodaSearchCmd', '#searchAddressesCmd', '#appmenu_searchCmd'],
+    pane: ['#folderPaneContext-searchMessages'],
+  },
+}
+
+const sheetFor = ({ main, pane }) => {
+  const rule = (prefix, selectors) =>
+    selectors.length
+      ? `@-moz-document url-prefix("${prefix}") { ${selectors.join(',')} { display: none !important; } }`
+      : ''
+  const css = rule('chrome://messenger/', main) + rule('about:3pane', pane)
   return Services.io.newURI(`data:text/css,${encodeURIComponent(css)}`)
 }
 
 /** Wirkt sofort in allen offenen Fenstern, in beide Richtungen. */
-function setHidden(selectors, isHidden) {
+function setHidden(parts, isHidden) {
   const sheets = Cc['@mozilla.org/content/style-sheet-service;1'].getService(
     Ci.nsIStyleSheetService,
   )
-  const uri = sheetFor(selectors)
+  const uri = sheetFor(parts)
   if (sheets.sheetRegistered(uri, sheets.USER_SHEET) === isHidden) return
   if (isHidden) sheets.loadAndRegisterSheet(uri, sheets.USER_SHEET)
   else sheets.unregisterSheet(uri, sheets.USER_SHEET)
+}
+
+function applyHidden(chrome) {
+  for (const [name, parts] of Object.entries(HIDDEN_PARTS)) setHidden(parts, chrome[name] === true)
+}
+
+// ---------- Die drei Teile in Thunderbirds oberer Leiste ----------
+
+const XHTML = 'http://www.w3.org/1999/xhtml'
+const BAR_ID = 'linus-suche-bar'
+const SVG = 'http://www.w3.org/2000/svg'
+
+/** Die Lupe, Knoten für Knoten gebaut: In Thunderbirds Fenster wird kein HTML-Text eingesetzt */
+function lens(document) {
+  const svg = document.createElementNS(SVG, 'svg')
+  const set = (element, attributes) => {
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
+    return element
+  }
+  set(svg, {
+    width: '14',
+    height: '14',
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.6',
+    'stroke-linecap': 'round',
+    'aria-hidden': 'true',
+  })
+  svg.append(
+    set(document.createElementNS(SVG, 'circle'), { cx: '7', cy: '7', r: '4.5' }),
+    set(document.createElementNS(SVG, 'path'), { d: 'm10.5 10.5 3.5 3.5' }),
+  )
+  return svg
+}
+const BAR_CSS = `
+#${BAR_ID} { display: flex; align-items: center; gap: 4px; margin-inline: 6px; -moz-window-dragging: no-drag; }
+#${BAR_ID}:empty { display: none; }
+#${BAR_ID} button {
+  appearance: none; display: inline-flex; align-items: center; gap: 6px; height: 28px;
+  padding: 0 9px; margin: 0; border: 1px solid transparent; border-radius: 4px;
+  background: transparent; color: inherit; font: inherit; font-size: 1rem; white-space: nowrap;
+}
+#${BAR_ID} button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+#${BAR_ID} button:focus-visible { outline: 2px solid var(--focus-outline-color, AccentColor); outline-offset: 1px; }
+#${BAR_ID} button[hidden] { display: none; }
+#${BAR_ID} #linus-suche-field {
+  width: 230px; justify-content: flex-start; cursor: text;
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  background: var(--toolbar-field-background-color, Field); color: var(--toolbar-field-color, FieldText);
+}
+#${BAR_ID} #linus-suche-field:hover { border-color: color-mix(in srgb, currentColor 55%, transparent); }
+#${BAR_ID} #linus-suche-field span { opacity: 0.7; flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1100px) { #${BAR_ID} #linus-suche-field { width: 150px; } #${BAR_ID} .label { display: none; } }
+`
+
+const BAR_PARTS = [
+  {
+    id: 'linus-suche-field',
+    show: 'showQuickField',
+    text: 'Direkt suchen …',
+    title: 'Direkt suchen: ein Klick öffnet die Eingabe hier',
+  },
+  {
+    id: 'linus-suche-quick',
+    show: 'showQuickButton',
+    text: 'Direkt suchen',
+    title: 'Direkt suchen: kleines Fenster mit den besten Treffern',
+  },
+  {
+    id: 'linus-suche-search',
+    show: 'showSearchButton',
+    text: 'Suche',
+    title: 'Suche: die grosse Suche als Tab, zuerst dort, wo du stehst',
+  },
+]
+
+/** Wo ein Teil der Leiste am Bildschirm steht, damit «Direkt suchen» sich darunter öffnet */
+function anchorOf(win, element) {
+  const rect = element.getBoundingClientRect()
+  return {
+    left: Math.round(win.mozInnerScreenX + rect.left),
+    top: Math.round(win.mozInnerScreenY + rect.bottom + 4),
+    width: Math.round(rect.width),
+  }
+}
+
+/** Der Bereich für «Direkt suchen»; die Tabs von Linus-Kalender zählen wie Thunderbirds eigene */
+function quickPlaceOf(win) {
+  const info = win?.document.getElementById('tabmail')?.currentTabInfo
+  switch (info?.mode?.name) {
+    case 'mail3PaneTab':
+    case 'mailMessageTab':
+      return { area: 'mail', label: 'Mail' }
+    case 'calendar':
+      return { area: 'calendar', label: 'Kalender' }
+    case 'tasks':
+      return { area: 'tasks', label: 'Aufgaben' }
+    case 'addressBookTab':
+      return { area: 'addressbook', label: 'Adressbuch' }
+    case 'contentTab': {
+      const uri = info.browser?.currentURI
+      if (!uri?.schemeIs('moz-extension')) break
+      if (WebExtensionPolicy.getByHostname(uri.host)?.id !== 'calendar-addin@lod911') break
+      return uri.filePath.includes('tasks')
+        ? { area: 'tasks', label: 'Linus-Aufgaben' }
+        : { area: 'calendar', label: 'Linus-Kalender' }
+    }
+  }
+  return { area: 'all', label: '' }
+}
+
+/** «Ctrl+Shift+Space», wie Thunderbird das Kürzel eines Befehls nennt, gegen einen Tastendruck */
+function matchesKey(event, shortcut) {
+  if (!shortcut) return false
+  const parts = shortcut.split('+')
+  const key = parts.pop()
+  const isMac = AppConstants.platform === 'macosx'
+  const want = {
+    ctrl: parts.includes(isMac ? 'MacCtrl' : 'Ctrl'),
+    meta: parts.includes('Command') || (isMac && parts.includes('Ctrl')),
+    alt: parts.includes('Alt'),
+    shift: parts.includes('Shift'),
+  }
+  if (event.ctrlKey !== want.ctrl || event.metaKey !== want.meta) return false
+  if (event.altKey !== want.alt || event.shiftKey !== want.shift) return false
+  const CODES = { Space: 'Space', Comma: 'Comma', Period: 'Period', Home: 'Home', End: 'End' }
+  if (CODES[key]) return event.code === CODES[key]
+  return event.key.length === 1 ? event.key.toUpperCase() === key : event.key === key
 }
 
 const toMs = (date) => (date ? cal.dtz.dateTimeToJsDate(date).getTime() : 0)
@@ -169,22 +338,106 @@ function placeOf(win, extension) {
 // biome-ignore lint/correctness/noUnusedVariables: Thunderbird sucht die Klasse unter diesem Namen
 var searchTools = class extends ExtensionCommon.ExtensionAPI {
   findListeners = new Set()
+  quickListeners = new Set()
   calendarListeners = new Set()
   isWatching = false
   isObservingCalendars = false
+  chrome = readChrome()
+
+  fireQuick(win, source, anchor) {
+    const details = { source, ...quickPlaceOf(win), ...(anchor && { anchor }) }
+    for (const fire of this.quickListeners) fire.async(details)
+  }
 
   onKeyDown = (event) => {
-    if (!this.findListeners.size) return
-    const isAccel = AppConstants.platform === 'macosx' ? event.metaKey : event.ctrlKey
-    if (!isAccel || event.altKey || event.key.toLowerCase() !== 'f') return
-    if (!Services.prefs.getBoolPref(TAKE_PREF, true)) return
     const win = event.currentTarget
+    const { chrome } = this
+    const isAccel = AppConstants.platform === 'macosx' ? event.metaKey : event.ctrlKey
+    const letter = event.key.toLowerCase()
+    // Die Taste für «Direkt suchen» gewinnt auch dort, wo Thunderbird sie selbst nutzt (in der
+    // Nachrichtenliste hebt Strg+Umschalt+Leertaste sonst die Auswahl auf). Thunderbirds Tasten
+    // zu einem ausgeblendeten Suchfeld führen ebenfalls hierher, statt ins Leere.
+    const isQuick =
+      (chrome.forceQuickKey && matchesKey(event, chrome.quickKey)) ||
+      (isAccel && !event.altKey && letter === 'k' && !event.shiftKey && chrome.hideSearchBar) ||
+      (isAccel && !event.altKey && letter === 'k' && event.shiftKey && chrome.hideQuickFilter)
+    if (isQuick && this.quickListeners.size) {
+      event.preventDefault()
+      event.stopPropagation()
+      this.fireQuick(win, 'key')
+      return
+    }
+    if (!this.findListeners.size) return
+    if (!isAccel || event.altKey || letter !== 'f') return
+    if (!chrome.takeCtrlF) return
     // Strg+Umschalt+F sucht von überall aus in allem
     const place = event.shiftKey ? { kind: 'all' } : placeOf(win, this.extension)
     if (!place) return
     event.preventDefault()
     event.stopPropagation()
     for (const fire of this.findListeners) fire.async(place)
+  }
+
+  /** Baut die drei Teile in die obere Leiste des Fensters, oder gleicht sie dem Stand an */
+  syncBar(win) {
+    const { document } = win
+    const toolbar = document.getElementById('unifiedToolbar')
+    if (!toolbar) return
+    let bar = document.getElementById(BAR_ID)
+    if (!bar) {
+      bar = document.createElementNS(XHTML, 'div')
+      bar.id = BAR_ID
+      const style = document.createElementNS(XHTML, 'style')
+      style.textContent = BAR_CSS
+      bar.append(style)
+      for (const part of BAR_PARTS) {
+        const button = document.createElementNS(XHTML, 'button')
+        button.id = part.id
+        button.type = 'button'
+        button.title = part.title
+        const label = document.createElementNS(XHTML, 'span')
+        // Im Suchfeld bleibt der Text auch im schmalen Fenster stehen
+        if (part.id !== 'linus-suche-field') label.className = 'label'
+        label.textContent = part.text
+        button.append(lens(document), label)
+        button.addEventListener('click', () => this.onBarClick(win, part.id, button))
+        bar.append(button)
+      }
+      const before = document.getElementById('notification-popup-box')
+      toolbar.insertBefore(bar, before?.parentNode === toolbar ? before : null)
+    }
+    for (const part of BAR_PARTS) {
+      document.getElementById(part.id)?.toggleAttribute('hidden', this.chrome[part.show] !== true)
+    }
+  }
+
+  onBarClick(win, id, button) {
+    if (id === 'linus-suche-search') {
+      const place = placeOf(win, this.extension) ?? { kind: 'all' }
+      for (const fire of this.findListeners) fire.async(place)
+      return
+    }
+    const isField = id === 'linus-suche-field'
+    this.fireQuick(win, isField ? 'field' : 'button', isField ? anchorOf(win, button) : null)
+  }
+
+  eachMainWindow(run) {
+    for (const win of Services.wm.getEnumerator('mail:3pane')) {
+      if (win.document.readyState === 'complete') run(win)
+    }
+  }
+
+  applyChrome(options) {
+    const known = Object.fromEntries(
+      Object.keys(DEFAULT_CHROME)
+        .filter((key) => typeof options?.[key] === typeof DEFAULT_CHROME[key])
+        .map((key) => [key, options[key]]),
+    )
+    this.chrome = { ...this.chrome, ...known }
+    Services.prefs.setStringPref(CHROME_PREF, JSON.stringify(this.chrome))
+    for (const old of OLD_PREFS) Services.prefs.clearUserPref(old)
+    applyHidden(this.chrome)
+    this.eachMainWindow((win) => this.syncBar(win))
   }
 
   calendarChanged = () => {
@@ -227,12 +480,15 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
   onStartup() {
     if (this.isWatching) return
     this.isWatching = true
-    setHidden(SEARCH_BAR, Services.prefs.getBoolPref(HIDE_PREF, false))
+    applyHidden(this.chrome)
     // Beim Start von Thunderbird gibt es das Hauptfenster erst als leere Hülle: Der Wächter
     // meldet es, sobald es fertig geladen ist, und ebenso jedes spätere.
     ExtensionSupport.registerWindowListener(LISTENER_ID, {
       chromeURLs: [MAIN_WINDOW],
-      onLoadWindow: (win) => win.addEventListener('keydown', this.onKeyDown, true),
+      onLoadWindow: (win) => {
+        win.addEventListener('keydown', this.onKeyDown, true)
+        this.syncBar(win)
+      },
     })
   }
 
@@ -243,9 +499,10 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
     ExtensionSupport.unregisterWindowListener(LISTENER_ID)
     if (isAppShutdown) return
     this.observeCalendars(false)
-    setHidden(SEARCH_BAR, false)
+    for (const parts of Object.values(HIDDEN_PARTS)) setHidden(parts, false)
     for (const win of Services.wm.getEnumerator(null)) {
       win.removeEventListener('keydown', this.onKeyDown, true)
+      win.document.getElementById(BAR_ID)?.remove()
     }
   }
 
@@ -312,13 +569,20 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
           root.setAttribute('tabtoolbar', 'false')
           return true
         },
-        async setTakeover(isOn) {
-          Services.prefs.setBoolPref(TAKE_PREF, isOn)
+        setChrome: async (options) => {
+          this.applyChrome(options)
         },
-        async setSearchBarHidden(isHidden) {
-          Services.prefs.setBoolPref(HIDE_PREF, isHidden)
-          setHidden(SEARCH_BAR, isHidden)
+        async quickPlace() {
+          return quickPlaceOf(mainWindow())
         },
+        onQuick: new ExtensionCommon.EventManager({
+          context,
+          name: 'searchTools.onQuick',
+          register: (fire) => {
+            this.quickListeners.add(fire)
+            return () => this.quickListeners.delete(fire)
+          },
+        }).api(),
         onFind: new ExtensionCommon.EventManager({
           context,
           name: 'searchTools.onFind',

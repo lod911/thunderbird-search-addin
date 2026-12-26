@@ -720,6 +720,16 @@ const GROUP_OF: Record<Exclude<GroupKey, ''>, (entry: Entry, index: SearchIndex)
     entry.doc.faden ? `${index.threads.get(entry.doc.faden) ?? entry.doc.titel}` : '',
 }
 
+/**
+ * Steht dieses Zeichen in der Liste der zugeklappten Gruppen, sind alle zu, und die übrigen
+ * Namen der Liste nennen die Gruppen, die trotzdem offen sind.
+ */
+export const ALL_CLOSED = '\u0001alle'
+
+/** Ein Klick auf den Kopf einer Gruppe: auf wird zu, zu wird auf */
+export const toggleGroup = (closed: readonly string[], name: string): string[] =>
+  closed.includes(name) ? closed.filter((each) => each !== name) : [...closed, name]
+
 export type Row =
   | { kind: 'group'; name: string; count: number; isOpen: boolean }
   /** Ab hier stehen die ungefähren Treffer */
@@ -764,7 +774,7 @@ export function arrange(
       out.push({ kind: 'entry', entry: first, isInGroup: false })
       continue
     }
-    const isOpen = !closed.has(name)
+    const isOpen = closed.has(ALL_CLOSED) ? closed.has(name) : !closed.has(name)
     out.push({ kind: 'group', name, count: members.length, isOpen })
     if (isOpen) for (const entry of members) out.push({ kind: 'entry', entry, isInGroup: true })
   }

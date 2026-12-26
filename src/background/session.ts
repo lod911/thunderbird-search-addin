@@ -154,7 +154,13 @@ export class Session {
   }
 
   suggest(input: Calls['suggest'][0]): Calls['suggest'][1] {
-    return suggest(input.query, input.caret, this.indexer.index.vocab(), input.recent)
+    return suggest(
+      input.query,
+      input.caret,
+      this.indexer.index.vocab(),
+      input.recent,
+      input.all === true,
+    )
   }
 }
 

@@ -1,10 +1,13 @@
 // Die Vorschau rechts: Kopf, Aktionen und der Text mit den Fundstellen. Jeder Wert im Kopf
 // ist ein Knopf, der die Suche damit eingrenzt.
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { attachmentKey } from '../core/convert'
 import type { Needle } from '../core/fuzzy'
 import { quote } from '../core/query'
 import type { Doc } from '../core/types'
-import type { ActionName, Detail, SearchResult } from '../shared/protocol'
+import type { ActionName, Detail, MailView, SearchResult } from '../shared/protocol'
+import type { Client } from '../ui/client'
+import { markRanges, safeMailDocument } from '../ui/mail-frame'
 import { ArtIcon, formatLong, formatSize, Icon, type IconName, Marked } from '../ui/parts'
 import { type Refinement, refinements } from './state'
 
@@ -127,9 +130,12 @@ export function actionsFor(doc: Doc): Action[] {
 }
 
 interface Props {
+  client: Client
   detail: Detail | null
   result: SearchResult | null
   query: string
+  /** Farbe der Fundstellen, `#rrggbb` */
+  markColor: string
   onRefine: (piece: string) => void
   onAct: (action: Action['name'], key: string) => void
 }
@@ -141,14 +147,111 @@ const needlesOf = (result: SearchResult | null, ...keys: string[]): Needle[] =>
       )
     : []
 
-export function Preview({ detail, result, onRefine, onAct }: Props) {
+/** Name der Marken im Mail-Rahmen; `safeMailDocument` färbt sie */
+const FIND = 'ls-find'
+
+interface Picked {
+  text: string
+  x: number
+  y: number
+}
+
+/** Das Markierte als Angebot «Danach suchen»; `null`: nichts Brauchbares markiert */
+function pickedText(selection: Selection | null | undefined): string | null {
+  const text = selection?.toString().trim().replace(/\s+/g, ' ') ?? ''
+  return selection && text && text.length <= 80 ? text : null
+}
+
+interface FrameProps {
+  view: MailView
+  needles: readonly Needle[]
+  markColor: string
+  onPick: (picked: Picked | null) => void
+  /** Rollt die Vorschau so, dass diese Höhe im Rahmen zu sehen ist */
+  onFirstMark: (top: number) => void
+}
+
+/**
+ * Die Mail formatiert, wie der Absender sie gestaltet hat. Der Rahmen führt nichts aus und lädt
+ * nichts aus dem Netz; die Fundstellen sind hinterlegt.
+ */
+function MailFrame({ view, needles, markColor, onPick, onFirstMark }: FrameProps) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const html = useMemo(() => safeMailDocument(view.html, view.images, markColor), [view, markColor])
+  const signature = JSON.stringify(needles)
+  const [loaded, setLoaded] = useState(0)
+
+  // `signature` steht für die Suchwörter, `loaded` für das geladene Dokument
+  useEffect(() => {
+    const box = frame.current
+    const doc = box?.contentDocument
+    const win = box?.contentWindow as (Window & typeof globalThis) | null | undefined
+    if (!box || !doc?.body || !win || !loaded) return
+    const adjust = () => {
+      box.style.height = `${Math.ceil(doc.documentElement.scrollHeight)}px`
+    }
+    adjust()
+    const observer = new ResizeObserver(adjust)
+    observer.observe(doc.body)
+    const found = markRanges(doc, needles)
+    // Die Marken gehören zum Dokument im Rahmen, also auch dessen `Highlight`
+    if (found.length && win.CSS?.highlights)
+      win.CSS.highlights.set(FIND, new win.Highlight(...found))
+    else win.CSS?.highlights?.delete(FIND)
+    const first = found[0]?.getBoundingClientRect()
+    if (first) onFirstMark(box.offsetTop + first.top)
+    const onMouseUp = () => {
+      const selection = win.getSelection()
+      const text = pickedText(selection)
+      if (!selection || !text) return onPick(null)
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      onPick({ text, x: box.offsetLeft + rect.left, y: box.offsetTop + rect.bottom + 4 })
+    }
+    doc.addEventListener('mouseup', onMouseUp)
+    return () => {
+      observer.disconnect()
+      doc.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [loaded, signature])
+
+  return (
+    <iframe
+      ref={frame}
+      class="mailframe"
+      title="Inhalt der Mail"
+      sandbox="allow-same-origin"
+      srcdoc={html}
+      onLoad={() => setLoaded((old) => old + 1)}
+    />
+  )
+}
+
+export function Preview({ client, detail, result, markColor, onRefine, onAct }: Props) {
   const body = useRef<HTMLDivElement>(null)
-  const [picked, setPicked] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [picked, setPicked] = useState<Picked | null>(null)
+  const [shown, setShown] = useState<{ key: string; view: MailView } | null>(null)
+  const [isPlain, setPlain] = useState(false)
   const key = detail?.doc.key
+  const canFormat = detail?.doc.art === 'mail' && !detail.doc.verschl
   useEffect(() => {
     setPicked(null)
     if (body.current) body.current.scrollTop = 0
   }, [key])
+
+  // Die formatierte Fassung kommt nach; bis dahin steht der Text aus dem Verzeichnis da
+  useEffect(() => {
+    if (!key || !canFormat) return
+    let isStale = false
+    void client.call('mailView', { key }).then(
+      (view) => {
+        if (!isStale && view) setShown({ key, view })
+      },
+      () => {},
+    )
+    return () => {
+      isStale = true
+    }
+  }, [client, key, canFormat])
 
   if (!detail) {
     return (
@@ -162,11 +265,13 @@ export function Preview({ detail, result, onRefine, onAct }: Props) {
   const byGroup = new Map<string, Refinement[]>()
   for (const field of fields) byGroup.set(field.group, [...(byGroup.get(field.group) ?? []), field])
   const textNeedles = needlesOf(result, 'text', ...(doc.art === 'mail' ? ['ort'] : []))
+  const view = canFormat && shown?.key === doc.key ? shown.view : null
+  const openFile = (part: string) => onAct('open', attachmentKey(doc.key, part))
 
   const onMouseUp = () => {
     const selection = window.getSelection()
-    const text = selection?.toString().trim().replace(/\s+/g, ' ') ?? ''
-    if (!selection || !text || text.length > 80 || !body.current?.contains(selection.anchorNode)) {
+    const text = pickedText(selection)
+    if (!selection || !text || !body.current?.contains(selection.anchorNode)) {
       setPicked(null)
       return
     }
@@ -252,11 +357,22 @@ export function Preview({ detail, result, onRefine, onAct }: Props) {
               <dt>Anhänge</dt>
               <dd>
                 {doc.dateien.map((file) => (
-                  <span class="file" key={file.part + file.n}>
-                    <Icon name="anhang" />{' '}
-                    <Marked text={file.n} needles={needlesOf(result, 'anhang')} />{' '}
+                  <button
+                    type="button"
+                    class="file flat"
+                    key={file.part + file.n}
+                    title="Doppelklick öffnet den Anhang; mit Linus-Mail-Viewer über Thunderbird gelegt"
+                    onDblClick={() => openFile(file.part)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') openFile(file.part)
+                    }}
+                  >
+                    <Icon name="anhang" />
+                    <span class="cut">
+                      <Marked text={file.n} needles={needlesOf(result, 'anhang')} />
+                    </span>
                     <span class="dim">{formatSize(file.size)}</span>
-                  </span>
+                  </button>
                 ))}
               </dd>
             </>
@@ -270,8 +386,37 @@ export function Preview({ detail, result, onRefine, onAct }: Props) {
         </dl>
       </header>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Markieren von Text ist keine Bedienung per Taste */}
-      <div class="body" ref={body} onMouseUp={onMouseUp}>
-        {detail.isFetching ? (
+      <div class={`body${view && !isPlain ? ' formatted' : ''}`} ref={body} onMouseUp={onMouseUp}>
+        {view ? (
+          <div class="mode">
+            <span class="dim" title="Bilder und Schriften aus dem Netz werden nie geladen.">
+              {isPlain ? 'Nur der Text' : 'Formatiert, ohne Inhalte aus dem Netz'}
+            </span>
+            <button
+              type="button"
+              class="link"
+              title={
+                isPlain
+                  ? 'Zeigt die Mail so, wie der Absender sie gestaltet hat'
+                  : 'Zeigt nur den Text, wie er im Verzeichnis steht'
+              }
+              onClick={() => setPlain(!isPlain)}
+            >
+              {isPlain ? 'Formatiert zeigen' : 'Nur Text zeigen'}
+            </button>
+          </div>
+        ) : null}
+        {view && !isPlain ? (
+          <MailFrame
+            view={view}
+            needles={textNeedles}
+            markColor={markColor}
+            onPick={setPicked}
+            onFirstMark={(top) => {
+              if (body.current) body.current.scrollTop = Math.max(0, top - 80)
+            }}
+          />
+        ) : detail.isFetching ? (
           <p class="dim">Der Text wird gerade von Thunderbird geholt …</p>
         ) : doc.verschl ? (
           <p class="dim">

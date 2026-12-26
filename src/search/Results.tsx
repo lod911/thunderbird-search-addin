@@ -2,7 +2,7 @@
 // nachgeladen. Jede Zeile sagt, wo die Fundstelle steht.
 import type { RefObject } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import type { Sort, SortKey } from '../core/engine'
+import { ALL_CLOSED, GROUPS, type GroupKey, type Sort, type SortKey } from '../core/engine'
 import type { Needle } from '../core/fuzzy'
 import type { Doc } from '../core/types'
 import type { RowData, SearchResult } from '../shared/protocol'
@@ -19,9 +19,17 @@ import {
 } from '../ui/parts'
 import { COLUMNS, type ColumnKey, type Prefs } from './state'
 
-export const ROW_TALL = 46
-export const ROW_FLAT = 28
+export const ROW_TALL = 52
+export const ROW_FLAT = 34
 const OVERSCAN = 8
+/** Nach diesen Spalten lässt sich aus ihrem Menü heraus gruppieren */
+const GROUP_BY: Partial<Record<SortKey, GroupKey>> = {
+  wer: 'person',
+  datum: 'zeit',
+  konto: 'konto',
+  ordner: 'ordner',
+}
+const groupLabel = (key: GroupKey): string => GROUPS.find(([each]) => each === key)?.[1] ?? ''
 const MIN_WIDTH = 60
 /** So viel Platz braucht der Betreff; fehlt er, weichen Spalten in die Detailzeile */
 const MIN_TITLE = 260
@@ -52,7 +60,10 @@ interface Props {
   onSelect: (index: number) => void
   onOpen: (index: number) => void
   onMenu: (index: number, x: number, y: number) => void
-  onGroup: (name: string, isOpen: boolean) => void
+  /** Klick auf den Kopf einer Gruppe */
+  onGroup: (name: string) => void
+  /** Alle Gruppen zu- oder aufklappen */
+  onClosed: (closed: string[]) => void
 }
 
 const needlesOf = (result: SearchResult, ...keys: string[]): Needle[] =>
@@ -251,6 +262,21 @@ export function Results(props: Props) {
 
   const head = (key: SortKey, label: string, title: string, grip?: ColumnKey) => {
     const dir = sort?.key === key ? sort.dir : 0
+    const groupBy = GROUP_BY[key]
+    /** Ein Eintrag des Spaltenmenüs: schliesst das Menü und tut das Seine */
+    const item = (text: string, run: () => void) => (
+      <button
+        type="button"
+        class="flat"
+        role="menuitem"
+        onClick={(event) => {
+          event.currentTarget.closest('details')?.removeAttribute('open')
+          run()
+        }}
+      >
+        {text}
+      </button>
+    )
     return (
       <div class="hc" key={key}>
         {grip ? (
@@ -273,6 +299,30 @@ export function Results(props: Props) {
           <span class="cut">{label}</span>
           {dir ? <span class="arrow">{dir === 1 ? '▲' : '▼'}</span> : null}
         </button>
+        <details class="drop colmenu">
+          <summary title={`Spalte «${label}»: sortieren, gruppieren, ausblenden`}>
+            <span aria-hidden="true">⋮</span>
+          </summary>
+          <div class={`pop${grip ? ' right' : ''}`} role="menu">
+            {item('Aufsteigend sortieren', () => props.onSort({ key, dir: 1 }))}
+            {item('Absteigend sortieren', () => props.onSort({ key, dir: -1 }))}
+            {dir ? item('Sortierung aufheben', () => props.onSort(null)) : null}
+            {groupBy && prefs.group !== groupBy
+              ? item(`Nach ${groupLabel(groupBy)} gruppieren`, () => {
+                  props.onClosed([])
+                  props.onPrefs({ ...prefs, group: groupBy })
+                })
+              : null}
+            {groupBy && prefs.group === groupBy
+              ? item('Gruppierung aufheben', () => props.onPrefs({ ...prefs, group: '' }))
+              : null}
+            {grip
+              ? item('Spalte ausblenden', () =>
+                  props.onPrefs({ ...prefs, columns: { ...prefs.columns, [grip]: false } }),
+                )
+              : null}
+          </div>
+        </details>
       </div>
     )
   }
@@ -291,10 +341,12 @@ export function Results(props: Props) {
           key={`g${row.name}`}
           style={{ ...style, gridTemplateColumns: undefined }}
           aria-expanded={row.isOpen}
-          onClick={() => props.onGroup(row.name, row.isOpen)}
+          onClick={() => props.onGroup(row.name)}
         >
           <Icon name={row.isOpen ? 'down' : 'right'} />
-          <b class="cut">{row.name}</b>
+          <b class="cut">
+            {groupLabel(prefs.group)}: {row.name}
+          </b>
           <span class="dim">{formatCount(row.count)}</span>
         </button>,
       )
@@ -337,6 +389,29 @@ export function Results(props: Props) {
 
   return (
     <div class="results">
+      {prefs.group ? (
+        <div class="groupbar">
+          <span class="dim">Gruppiert nach</span>
+          <span class="chip">
+            {groupLabel(prefs.group)}
+            <button
+              type="button"
+              class="flat x"
+              title="Gruppierung aufheben"
+              aria-label="Gruppierung aufheben"
+              onClick={() => props.onPrefs({ ...prefs, group: '' })}
+            >
+              <Icon name="close" />
+            </button>
+          </span>
+          <button type="button" class="link" onClick={() => props.onClosed([ALL_CLOSED])}>
+            Alle zuklappen
+          </button>
+          <button type="button" class="link" onClick={() => props.onClosed([])}>
+            Alle aufklappen
+          </button>
+        </div>
+      ) : null}
       <div class="thead" style={{ gridTemplateColumns: template }}>
         <div class="hc" />
         {head('titel', 'Betreff / Titel', 'Betreff, Titel, Name oder Dateiname')}

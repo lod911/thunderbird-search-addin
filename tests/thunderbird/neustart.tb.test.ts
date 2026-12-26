@@ -63,7 +63,7 @@ describe('Die installierte .xpi über einen Neustart hinweg', () => {
     await client.click('.row.entry', 'Offerte-Albanien.pdf')
     await sleep(300)
 
-    await client.click('.status button[title="Einstellungen"]')
+    await client.click('.searchbar button[title="Einstellungen"]')
     await client.waitForText('.dialog h2', 'Einstellungen')
     await client.click('.dialog label', 'Suchfeld in der oberen Leiste ausblenden')
     await client.waitFor('Suchfeld weg', async () => !(await client.isSearchBarVisible()))

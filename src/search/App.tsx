@@ -1,13 +1,16 @@
 // Der Such-Tab: Suchfeld, Schalter, Treffer, Vorschau und Statusleiste. Die Seite ist dünn; gesucht
 // wird im Hintergrund, wo das Verzeichnis im Speicher liegt.
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
-import { GROUPS, type GroupKey, type Sort } from '../core/engine'
+import { GROUPS, type GroupKey, type Sort, toggleGroup } from '../core/engine'
 import { append, CRITERIA, parse, SCOPE_KEYS, without, withoutKey } from '../core/query'
+import { markColorOf } from '../core/settings/colors'
 import type { Detail, RowData, SearchResult, Settings, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
+import { applyColors } from '../ui/colors'
 import { formatCount, Icon, Kbd } from '../ui/parts'
+import { CommandMenu, type LocalCommand, SettingsDialog, SyncDialog } from './Dialogs'
 import { Chips, Facets } from './Narrow'
-import { ContextMenu, SettingsDialog, StatusBar } from './Overlays'
+import { ContextMenu, StatusBar } from './Overlays'
 import { type Action, Preview } from './Preview'
 import { Results, ROW_FLAT, ROW_TALL } from './Results'
 import { SearchBox } from './SearchBox'
@@ -54,6 +57,8 @@ export function App({ client, initialQuery, withSettings }: Props) {
   const [status, setStatus] = useState<Status | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [isSettings, setIsSettings] = useState(withSettings)
+  const [isSync, setIsSync] = useState(false)
+  const [isCommands, setIsCommands] = useState(false)
   const [menu, setMenu] = useState<{
     row: Extract<RowData, { kind: 'entry' }>
     x: number
@@ -153,9 +158,15 @@ export function App({ client, initialQuery, withSettings }: Props) {
   detailRef.current = detail
 
   useEffect(() => {
-    void client.call('settings', null).then(setSettings)
+    const takeSettings = (next: Settings) => {
+      setSettings(next)
+      applyColors(next)
+    }
+    void client.call('settings', null).then(takeSettings)
     return client.onPush((push) => {
       if (push.push === 'status') setStatus(push.status)
+      else if (push.push === 'settings') takeSettings(push.settings)
+      else if (push.push === 'open-settings') setIsSettings(true)
       else if (push.push === 'query') {
         setQuery(push.query)
         setSort(null)
@@ -314,7 +325,14 @@ export function App({ client, initialQuery, withSettings }: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isInInput = event.target === input.current
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+      const isAccel = (event.ctrlKey || event.metaKey) && !event.altKey
+      if (isAccel && event.shiftKey && event.key.toLowerCase() === 'p') {
+        // Das Befehlsmenü, wie in den anderen Linus-Add-ins
+        event.preventDefault()
+        setIsCommands(true)
+        return
+      }
+      if (isAccel && event.key.toLowerCase() === 'f') {
         // Ein zweites Strg+F weitet die Suche aus
         event.preventDefault()
         if (hasScopeRef.current && !event.shiftKey) keysRef.current.widen()
@@ -388,7 +406,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
   } | null>(null)
   useEffect(() => {
     if (!isEmpty) return
-    const steps = parse(query).filter((token) => token.kind !== 'offen')
+    const steps = parse(query).filter((token) => token.kind === 'wort' || token.kind === 'krit')
     if (steps.length < 2) return
     let isStale = false
     void Promise.all(
@@ -406,15 +424,54 @@ export function App({ client, initialQuery, withSettings }: Props) {
     }
   }, [client, isEmpty, query, prefs.fz])
 
+  const localCommands: LocalCommand[] = [
+    {
+      title: 'Abgleich im Einzelnen …',
+      hint: 'Wo der Abgleich steht, und das Protokoll',
+      keywords: ['sync', 'protokoll', 'log', 'status', 'einlesen', 'verzeichnis'],
+      run: () => setIsSync(true),
+    },
+    {
+      title: 'Jetzt abgleichen',
+      hint: 'Holt Fehlendes aus Thunderbird nach',
+      keywords: ['sync', 'aktualisieren', 'einlesen'],
+      run: () => void client.call('control', { what: 'sync' }),
+    },
+    {
+      title: 'Suche leeren und von vorn beginnen',
+      keys: 'Esc',
+      keywords: ['alles neu', 'reset', 'zurücksetzen'],
+      run: startOver,
+    },
+    {
+      title: prefs.fz ? 'Unscharf im Text ausschalten' : 'Unscharf im Text einschalten',
+      hint: 'Findet im Text auch Wörter mit Tippfehlern',
+      keywords: ['fuzzy', 'ungefähr', 'tippfehler'],
+      run: () => setPrefs({ ...prefs, fz: !prefs.fz }),
+    },
+    ...(hasScope
+      ? [
+          {
+            title: 'Überall suchen',
+            hint: 'Entfernt den Suchraum',
+            keys: 'Strg+F',
+            keywords: ['ausweiten', 'alles'],
+            run: widen,
+          },
+        ]
+      : []),
+  ]
+
   return (
     <div class="app" style={{ '--facets': `${prefs.facets}px`, '--preview': `${prefs.preview}px` }}>
-      <div class="bar">
+      <div class="bar searchbar">
+        <b class="brand">Linus-Suche</b>
         <SearchBox
           client={client}
           query={query}
           recent={recent}
           inputRef={input}
-          placeholder="Suchen in Mails, Terminen, Aufgaben, Kontakten und Anhängen …"
+          placeholder="Suchen in Mails, Terminen, Aufgaben, Kontakten und Anhängen … (Strg+Leertaste: Kriterien)"
           onQuery={changeQuery}
           onArrow={move}
           onEnter={openSelected}
@@ -473,6 +530,25 @@ export function App({ client, initialQuery, withSettings }: Props) {
           onClick={() => void client.call('openTab', { query: '', isNew: true })}
         >
           <Icon name="plus" />
+        </button>
+        <button
+          type="button"
+          class="cmd"
+          title="Befehle dieses Tabs und aller Linus-Add-ins (Strg+Umschalt+P)"
+          aria-haspopup="dialog"
+          onClick={() => setIsCommands(true)}
+        >
+          <Icon name="cmd" /> Befehle
+        </button>
+        <button
+          type="button"
+          class="flat"
+          title="Einstellungen"
+          aria-label="Einstellungen"
+          aria-haspopup="dialog"
+          onClick={() => setIsSettings(true)}
+        >
+          <Icon name="sliders" />
         </button>
       </div>
       <Chips query={query} result={result} onQuery={changeQuery} />
@@ -624,9 +700,8 @@ export function App({ client, initialQuery, withSettings }: Props) {
                 select(index)
                 setMenu({ row, x, y })
               }}
-              onGroup={(name, isOpen) =>
-                setClosed(isOpen ? [...closed, name] : closed.filter((each) => each !== name))
-              }
+              onGroup={(name) => setClosed(toggleGroup(closed, name))}
+              onClosed={setClosed}
             />
           ) : null}
           {result && !isEmpty && (almost.get('spam') || result.withoutText) ? (
@@ -658,9 +733,11 @@ export function App({ client, initialQuery, withSettings }: Props) {
           onPointerDown={splitter('preview', -1)}
         />
         <Preview
+          client={client}
           detail={detail}
           result={result}
           query={query}
+          markColor={markColorOf(settings ?? { markColor: '', offColor: '' })}
           onRefine={refine}
           onAct={(name, key) => void act(name, key)}
         />
@@ -670,7 +747,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
         settings={settings}
         toast={toast}
         onPause={(isPaused) => changeSettings({ isPaused })}
-        onSettings={() => setIsSettings(true)}
+        onDetail={() => setIsSync(true)}
       />
       {menu ? (
         <ContextMenu
@@ -683,14 +760,28 @@ export function App({ client, initialQuery, withSettings }: Props) {
           onClose={() => setMenu(null)}
         />
       ) : null}
-      {isSettings && settings ? (
+      {isSettings ? (
         <SettingsDialog
           client={client}
-          settings={settings}
           status={status}
-          onSettings={changeSettings}
+          onSync={() => {
+            setIsSettings(false)
+            setIsSync(true)
+          }}
           onClose={() => setIsSettings(false)}
         />
+      ) : null}
+      {isSync ? (
+        <SyncDialog
+          client={client}
+          status={status}
+          settings={settings}
+          onPause={(isPaused) => changeSettings({ isPaused })}
+          onClose={() => setIsSync(false)}
+        />
+      ) : null}
+      {isCommands ? (
+        <CommandMenu client={client} local={localCommands} onClose={() => setIsCommands(false)} />
       ) : null}
     </div>
   )

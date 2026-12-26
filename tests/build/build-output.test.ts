@@ -21,7 +21,6 @@ const read = (path: string) => readFileSync(builtFile(path), 'utf8')
 interface Manifest {
   icons: Record<string, string>
   background: { page: string }
-  browser_action: { default_icon: string }
   options_ui: { page: string }
   experiment_apis: Record<string, { schema: string; parent: { script: string } }>
 }
@@ -37,7 +36,6 @@ describe('Build-Ergebnis', () => {
     const referenced = [
       ...Object.values(manifest.icons),
       manifest.background.page,
-      manifest.browser_action.default_icon,
       manifest.options_ui.page.replace(/\?.*$/, ''),
     ]
     for (const path of referenced) {

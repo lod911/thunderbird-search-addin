@@ -78,17 +78,66 @@ describe('Der Bestand folgt Thunderbird', () => {
         'Content-Type: text/html; charset=UTF-8',
         'Content-Transfer-Encoding: 8bit',
         '',
-        '<html><head><style>p { color: red }</style></head><body><p>Diese Woche: <b>Quittenmus</b> &amp; frische Eier.</p><p>Ihr Hofladen</p></body></html>',
+        '<html><head><style>p { color: red }</style><script>document.title = "x"</script></head><body><p>Diese Woche: <b>Quittenmus</b> &amp; frische Eier.</p><img src="https://laden.example/zaehler.png" onerror="alert(1)"><p>Ihr <a href="https://laden.example/">Hofladen</a></p></body></html>',
         '',
       ].join('\r\n'),
     )
     await client.search('quittenmus')
     await client.waitForTitles(['Wochenangebot'])
     await client.click('.row.entry', 'Wochenangebot')
+    // Die Vorschau zeigt die Mail formatiert, mit hinterlegter Fundstelle, und lädt nichts
+    const frame = await client.waitFor('formatierte Mail', async () => {
+      const now = await client.mailFrame()
+      return now?.marks ? now : null
+    })
+    expect(frame.text).toContain('Diese Woche: Quittenmus & frische Eier.')
+    expect(frame.bold).toBe(1)
+    expect(frame.color).toBe('rgb(255, 0, 0)')
+    expect(frame.marked).toEqual(['Quittenmus'])
+    expect(frame.scripts).toBe(0)
+    expect(frame.loading).toEqual([])
+    expect(frame.height).toBeGreaterThan(40)
+    await client.screenshot('62-vorschau-formatiert.png')
+    // «Nur Text zeigen» bringt den Text aus dem Verzeichnis, ebenfalls mit hinterlegter Fundstelle
+    await client.click('.preview .mode button', 'Nur Text zeigen')
     const body = (await client.waitForText('.preview .body', 'Quittenmus')).join('')
     expect(body).toContain('Diese Woche: Quittenmus & frische Eier.')
     expect(body).not.toContain('<b>')
+    expect(await client.texts('.preview .body b.h')).toEqual(['Quittenmus'])
+    await client.click('.preview .mode button', 'Formatiert zeigen')
     expect(body).not.toContain('color: red')
+  })
+})
+
+describe('Abgleich im Einzelnen', () => {
+  it('ein Klick auf den Stand unten zeigt je Konto, wo der Abgleich steht, und das Protokoll', async () => {
+    await client.waitForReady()
+    await client.click('.status .state')
+    await client.waitForText('.dialog h2', 'Abgleich im Einzelnen')
+    await client.waitForText('.dialog .log', 'Abgleich beginnt')
+    const accounts = await client.texts('.dialog table.accounts tbody tr')
+    expect(accounts.some((row) => row.includes('Lokale Ordner') && row.includes('fertig'))).toBe(
+      true,
+    )
+    expect((await client.texts('.dialog .lead')).join('')).toContain('Das Verzeichnis ist aktuell.')
+    const log = (await client.texts('.dialog .log li')).join('\n')
+    expect(log).toContain('Lokale Ordner')
+    expect(log).toMatch(/\d+ Mails im Verzeichnis/)
+    await client.screenshot('65-abgleich-im-einzelnen.png')
+  })
+
+  it('«Jetzt abgleichen» schreibt weiter ins Protokoll; das Fenster schliesst mit Esc', async () => {
+    const before = await client.count('.dialog .log li')
+    await client.click('.dialog button', 'Jetzt abgleichen')
+    await client.waitFor(
+      'neue Zeilen',
+      async () => (await client.count('.dialog .log li')) > before,
+    )
+    await client.page(`
+      content.document.querySelector('.dialog')
+        .dispatchEvent(new content.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`)
+    await client.waitFor('zu', async () => (await client.count('.dialog')) === 0)
+    await client.waitForReady()
   })
 })
 

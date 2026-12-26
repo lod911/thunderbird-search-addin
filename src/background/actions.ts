@@ -1,11 +1,15 @@
 // Was sich mit einem Treffer tun lässt: öffnen, antworten, im Ordner zeigen, abhaken, löschen.
 // Änderungen geschehen ohne Rückfrage und lassen sich rückgängig machen.
+import { LINUS_CALENDAR_ID, LINUS_VIEWER_ID } from '../core/settings/conversation'
 import type { Doc } from '../core/types'
 import type { ActionName, ActionResult } from '../shared/protocol'
 import type { Indexer } from './indexer'
 import type { Tb } from './tb'
 
 const GONE = 'Der Eintrag ist in Thunderbird nicht mehr da.'
+
+/** Fragt ein anderes Linus-Add-in; scheitert, wenn es fehlt oder abgeschaltet ist */
+export type AskAddon = (addonId: string, message: unknown) => Promise<unknown>
 
 export class Actions {
   private readonly undos = new Map<string, () => Promise<string>>()
@@ -14,7 +18,21 @@ export class Actions {
   constructor(
     private readonly tb: Tb,
     private readonly indexer: Indexer,
+    private readonly ask: AskAddon,
   ) {}
+
+  /**
+   * Lässt ein anderes Linus-Add-in zeigen, was ihm gehört. `false`: Es fehlt, kennt die Frage
+   * nicht oder kann den Eintrag nicht zeigen; dann zeigt ihn Thunderbird.
+   */
+  private async handledBy(addonId: string, message: unknown): Promise<boolean> {
+    try {
+      const answer = (await this.ask(addonId, message)) as { handled?: unknown } | undefined
+      return answer?.handled === true
+    } catch {
+      return false
+    }
+  }
 
   private remember(undo: () => Promise<string>): string {
     this.counter += 1
@@ -57,9 +75,20 @@ export class Actions {
     if (id === null) return { message: GONE }
     switch (action) {
       case 'open':
-        if (doc.art === 'anhang' && doc.ref.part && tabId !== undefined) {
-          await tb.messages.openAttachment(id, doc.ref.part, tabId)
-          return { message: '' }
+        if (doc.art === 'anhang' && doc.ref.part) {
+          // Anhänge zeigt Linus-Mail-Viewer in seinem Overlay, wenn er installiert ist
+          const isShown = await this.handledBy(LINUS_VIEWER_ID, {
+            type: 'showAttachment',
+            folderId: doc.ref.folderId,
+            headerMessageId: doc.ref.headerMessageId,
+            partName: doc.ref.part,
+            name: doc.titel,
+          })
+          if (isShown) return { message: '' }
+          if (tabId !== undefined) {
+            await tb.messages.openAttachment(id, doc.ref.part, tabId)
+            return { message: '' }
+          }
         }
         await tb.messageDisplay.open({ messageId: id, location: 'tab', active: true })
         return { message: '' }
@@ -75,6 +104,7 @@ export class Actions {
       case 'forward':
         await tb.compose.beginForward(id, null, await this.senderFor(doc))
         return { message: '' }
+      case 'locate':
       case 'reveal': {
         const [tab] = await tb.mailTabs.query({})
         if (tab?.id === undefined) return { message: 'Kein Fenster mit Ordnern offen.' }
@@ -113,9 +143,18 @@ export class Actions {
       case 'open':
         await searchTools.openItem(calendarId, itemId)
         return { message: '' }
-      case 'show':
-        await searchTools.showItem(calendarId, itemId)
+      case 'locate':
+      case 'show': {
+        // Termine und Aufgaben zeigt Linus-Kalender, wenn er installiert ist
+        const isShown = await this.handledBy(LINUS_CALENDAR_ID, {
+          type: 'showItem',
+          calendarId,
+          id: itemId,
+          target: isTask ? 'tasks' : 'calendar',
+        })
+        if (!isShown) await searchTools.showItem(calendarId, itemId)
         return { message: '' }
+      }
       case 'toggleDone': {
         if (!isTask) return { message: '' }
         const toDone = doc.status !== 'erledigt'
@@ -146,6 +185,7 @@ export class Actions {
 
   private async onContact(action: ActionName, doc: Doc): Promise<ActionResult> {
     switch (action) {
+      case 'locate':
       case 'open':
         if (doc.ref.contactId) await this.tb.searchTools.openContact(doc.ref.contactId)
         return { message: '' }

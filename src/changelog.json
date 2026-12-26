@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.1.0",
+    "date": "2026-12-26",
+    "changes": [
+      "Neu stehen in Thunderbirds oberer Leiste ein Suchfeld, der Knopf «Direkt suchen» und der Knopf «Suche». Jedes der drei lässt sich in den Einstellungen einzeln ausblenden. Der bisherige Knopf «Suchen» mit seinem Menü entfällt.",
+      "Neu nennt «Direkt suchen» den Bereich, in dem es sucht («Direkt suchen in Mail», «… in Linus-Kalender», «… in Linus-Aufgaben», «… in Adressbuch»), und sucht zuerst dort. Die Rücktaste im leeren Feld oder das Kreuz am Bereich weitet auf alles aus.",
+      "Geändert: Enter in «Direkt suchen» zeigt den Treffer an seinem Ort, ohne ihn zu öffnen: Die Mail wird in ihrem Ordner gewählt, wie nach einem Klick. Umschalt+Enter öffnet wie bisher.",
+      "Neu öffnet Strg+Umschalt+Leertaste «Direkt suchen» auch dann, wenn in der Liste eine Mail gewählt ist. In den Einstellungen unter «Bedienung» lässt sich das abschalten.",
+      "Neu sind die Einstellungen oben rechts (Knopf mit den Schiebereglern) und zeigen die Einstellungen aller installierten Linus-Add-ins, je in einer Lasche. Umgekehrt können die anderen Linus-Add-ins die Einstellungen von Linus-Suche zeigen.",
+      "Neu: Strg+Umschalt+P im Such-Tab öffnet ein Befehlsmenü mit den Befehlen aller installierten Linus-Add-ins. Linus-Suche meldet ihre Befehle «Suche …», «Direkt suchen …», «Neuer Such-Tab» und «Einstellungen» den anderen Linus-Add-ins für deren Befehlsmenü.",
+      "Neu zeigt ein Klick auf den Stand unten links («Abgleich läuft», «Verzeichnis aktuell») den Abgleich im Einzelnen: Stand je Konto, woran gerade gearbeitet wird, ein Protokoll (auf Wunsch nur Fehler, zum Kopieren) und «Nicht Lesbares erneut versuchen».",
+      "Behoben: Der Abgleich konnte stehen bleiben, wenn Thunderbird auf eine Mail keine Antwort gab («Text von … Mails steht noch aus»). Jetzt gilt für jede Mail eine Zeitgrenze; was sich nicht lesen lässt, wird gezählt, protokolliert und später erneut versucht.",
+      "Neu erscheinen Mails in der Vorschau formatiert, weiterhin ohne Skripte und ohne etwas aus dem Netz zu laden. «Nur Text zeigen» schaltet um.",
+      "Neu sind die gesuchten Wörter in der Vorschau farbig hinterlegt. Die Farbe lässt sich unter «Aussehen» einstellen.",
+      "Neu zeigt ein Doppelklick auf einen Anhang in der Vorschau ihn im Overlay von Linus-Mail-Viewer (ab dessen Version 0.3.0). Termine und Aufgaben zeigt Linus-Kalender, sobald er die Frage versteht; sonst zeigt Thunderbird sie wie bisher.",
+      "Geändert: Die Trefferliste ist eine Tabelle mit engeren Zeilen. Über ⋮ an jeder Spalte lässt sich sortieren, die Spalte ausblenden und nach ihr gruppieren; Gruppen lassen sich einzeln oder alle auf einmal zu- und aufklappen.",
+      "Neu zeigt Strg+Leertaste im Suchfeld alle Kriterien und «Enger suchen» auf einmal, auch ohne zu tippen.",
+      "Neu schaltet Umschalt+Klick auf einen Schalter unter dem Suchfeld das Kriterium aus, ohne es zu löschen: Es bleibt durchgestrichen und in anderer Farbe stehen (einstellbar) und steht im Suchfeld mit # davor. Ein weiterer Umschalt+Klick schaltet es wieder ein.",
+      "Neu lassen sich in den Einstellungen auch der Schnellfilter über der Nachrichtenliste und Thunderbirds Such-Einträge in den Menüs ausblenden, zusätzlich zum Suchfeld der oberen Leiste."
+    ]
+  },
+  {
     "version": "0.0.1",
     "date": "2026-12-26",
     "changes": [

@@ -7,6 +7,7 @@ import {
   type CriterionKey,
   parse,
   SCOPE_KEYS,
+  switchOff,
   toggle,
   valuesOf,
   without,
@@ -35,33 +36,61 @@ const EXAMPLES: Partial<Record<CriterionKey, string>> = {
 }
 
 export function Chips({ query, result, onQuery }: ChipsProps) {
-  const tokens = parse(query).filter((token) => token.kind === 'krit')
+  const tokens = parse(query).filter((token) => token.kind === 'krit' || token.kind === 'aus')
   if (!tokens.length) return null
   const dropped = new Map(result?.dropped ?? [])
   const invalid = result?.query === query ? result.invalid : []
   return (
     <div class="chips">
       {tokens.map((token) => {
-        if (token.kind !== 'krit') return null
-        const bad = valuesOf(token).filter((value) =>
-          invalid.some((each) => each.key === token.key && each.roh === value),
-        )
-        const gone = dropped.get(token.key) ?? []
+        if (token.kind !== 'krit' && token.kind !== 'aus') return null
+        const isOff = token.kind === 'aus'
+        const bad = isOff
+          ? []
+          : valuesOf(token).filter((value) =>
+              invalid.some((each) => each.key === token.key && each.roh === value),
+            )
+        const gone = isOff ? [] : (dropped.get(token.key) ?? [])
         const goneCount = gone.reduce((sum, [, count]) => sum + count, 0)
         const isScope = SCOPE_KEYS.includes(token.key)
+        const flip = () => onQuery(switchOff(query, token))
         return (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: Der Knopf im Schalter tut dasselbe mit der Tastatur
+          // biome-ignore lint/a11y/noStaticElementInteractions: siehe oben
           <span
             key={`${token.start}`}
-            class={`chip${bad.length ? ' bad' : ''}${isScope ? ' scope' : ''}`}
-            title={
-              bad.length
-                ? `«${bad.join(', ')}» verstehe ich nicht; es schränkt nicht ein. ${EXAMPLES[token.key] ?? ''}`
-                : isScope
-                  ? 'Hier wird gesucht. Entfernen oder Strg+F weitet die Suche aus.'
-                  : CRITERIA[token.key].hint
-            }
+            class={`chip${bad.length ? ' bad' : ''}${isScope ? ' scope' : ''}${isOff ? ' off' : ''}`}
+            title={`${
+              isOff
+                ? 'Ausgeschaltet: Dieses Kriterium schränkt gerade nicht ein.'
+                : bad.length
+                  ? `«${bad.join(', ')}» verstehe ich nicht; es schränkt nicht ein. ${EXAMPLES[token.key] ?? ''}`
+                  : isScope
+                    ? 'Hier wird gesucht. Entfernen oder Strg+F weitet die Suche aus.'
+                    : CRITERIA[token.key].hint
+            }\nUmschalt+Klick schaltet es ${isOff ? 'wieder ein' : 'aus, ohne es zu löschen'}.`}
+            onClick={(event) => {
+              if (!event.shiftKey) return
+              event.preventDefault()
+              flip()
+            }}
           >
-            <span class="dim">{CRITERIA[token.key].label}:</span> {token.value}
+            <button
+              type="button"
+              class="sw flat"
+              aria-pressed={!isOff}
+              title={isOff ? 'Wieder einschalten' : 'Ausschalten, ohne zu löschen (Umschalt+Klick)'}
+              aria-label={`${CRITERIA[token.key].label} ${token.value} ${isOff ? 'einschalten' : 'ausschalten'}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                flip()
+              }}
+            >
+              <Icon name={isOff ? 'eyeOff' : 'eye'} />
+            </button>
+            <span class="what">
+              <span class="dim">{CRITERIA[token.key].label}:</span> {token.value}
+            </span>
             {bad.length ? <Icon name="info" /> : null}
             {goneCount && !bad.length ? (
               <span
@@ -78,7 +107,10 @@ export function Chips({ query, result, onQuery }: ChipsProps) {
               class="x flat"
               title="Dieses Kriterium entfernen"
               aria-label={`${CRITERIA[token.key].label} ${token.value} entfernen`}
-              onClick={() => onQuery(without(query, token))}
+              onClick={(event) => {
+                event.stopPropagation()
+                onQuery(without(query, token))
+              }}
             >
               <Icon name="close" />
             </button>

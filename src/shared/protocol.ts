@@ -1,9 +1,12 @@
 // Was Suchseite und Hintergrund einander sagen. Das Suchverzeichnis lebt im Hintergrund; die
 // Seiten sind dünn und fragen über eine Leitung (`runtime.connect`).
+import type { LinusCommand } from '../core/commands/conversation'
 import type { FacetGroup, GroupKey, Reason, Sort } from '../core/engine'
 import type { Needle, Piece } from '../core/fuzzy'
 import type { CriterionKey } from '../core/query'
+import type { SettingSection } from '../core/settings/conversation'
 import type { Suggestion } from '../core/suggest'
+import type { LogEntry } from '../core/sync-log'
 import type { Art, Doc } from '../core/types'
 
 export const PORT_NAME = 'linus-suche'
@@ -11,8 +14,22 @@ export const PORT_NAME = 'linus-suche'
 export interface Settings {
   /** Strg+F über den Sammlungen öffnet Linus-Suche */
   takeCtrlF: boolean
+  /** Strg+Umschalt+Leertaste öffnet «Direkt suchen» auch, wenn Thunderbird die Taste selbst nutzt */
+  forceQuickKey: boolean
   /** Thunderbirds Suchfeld in der oberen Leiste ausblenden */
   hideSearchBar: boolean
+  /** Thunderbirds Schnellfilter über der Nachrichtenliste ausblenden */
+  hideQuickFilter: boolean
+  /** Thunderbirds Menüeinträge «Nachrichten suchen …» und «Adressen suchen …» ausblenden */
+  hideSearchMenus: boolean
+  /** Die drei Teile von Linus-Suche in Thunderbirds oberer Leiste */
+  showQuickField: boolean
+  showQuickButton: boolean
+  showSearchButton: boolean
+  /** Farbe der Fundstellen, `#rrggbb`; leer: Vorgabe */
+  markColor: string
+  /** Farbe ausgeschalteter Kriterien, `#rrggbb`; leer: Vorgabe */
+  offColor: string
   /** Konten, die nicht eingelesen werden (Kennung des Kontos) */
   excludedAccounts: string[]
   /** Auch den Inhalt von Anhängen einlesen */
@@ -22,7 +39,15 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   takeCtrlF: true,
+  forceQuickKey: true,
   hideSearchBar: false,
+  hideQuickFilter: false,
+  hideSearchMenus: false,
+  showQuickField: true,
+  showQuickButton: true,
+  showSearchButton: true,
+  markColor: '',
+  offColor: '',
   excludedAccounts: [],
   readAttachments: true,
   isPaused: false,
@@ -94,6 +119,12 @@ export interface AccountStatus {
   total: number
   mails: number
   note: string
+  /** Woran das Konto gerade liest («Ordner › Betreff»); leer: an nichts */
+  current: string
+  /** Seit wann es daran liest (ms) */
+  since: number
+  /** Einträge, die sich nicht lesen liessen */
+  failed: number
 }
 
 export interface Status {
@@ -105,6 +136,8 @@ export interface Status {
   textMissing: number
   /** Anhänge, deren Inhalt noch nicht gelesen ist */
   filesMissing: number
+  /** Mails und Anhänge, die sich nicht lesen liessen */
+  failed: number
   version: number
 }
 
@@ -114,6 +147,8 @@ export type ActionName =
   | 'replyAll'
   | 'forward'
   | 'reveal'
+  /** Am Ort zeigen: dort wählen, wo der Eintrag liegt, ohne ihn zu öffnen */
+  | 'locate'
   | 'openMail'
   | 'show'
   | 'toggleDone'
@@ -133,12 +168,44 @@ export interface AccountInfo {
   type: string
 }
 
+/** Die Einstellungen eines Add-ins, wie der Dialog sie zeichnet; `addonId` null: Linus-Suche */
+export interface SettingsGroup {
+  addonId: string | null
+  name: string
+  sections: SettingSection[]
+}
+
+/** Die Befehle eines Add-ins für das Befehlsmenü; `addonId` null: Linus-Suche */
+export interface CommandGroup {
+  addonId: string | null
+  name: string
+  commands: LinusCommand[]
+}
+
+/** Eine Mail zum formatierten Zeigen: ihr HTML und ihre Bilder je `cid`, als eingebettete Daten */
+export interface MailView {
+  html: string
+  images: Record<string, string>
+}
+
 /** Die Aufrufe der Seite an den Hintergrund, je mit Eingabe und Antwort */
 export interface Calls {
+  /** Einstellungen aller Linus-Add-ins, Linus-Suche zuerst */
+  allSettings: [null, SettingsGroup[]]
+  /** Ändert ein Feld beim Add-in, dem es gehört; Antwort: dessen Stand danach */
+  changeSetting: [
+    { addonId: string | null; key: string; value: string | boolean },
+    SettingsGroup | null,
+  ]
+  allCommands: [null, CommandGroup[]]
+  runCommand: [{ addonId: string | null; id: string }, boolean]
+  syncLog: [null, LogEntry[]]
+  mailView: [{ key: string }, MailView | null]
   search: [SearchParams, SearchResult]
   rows: [{ from: number; count: number }, RowData[]]
   detail: [{ key: string }, Detail | null]
-  suggest: [{ query: string; caret: number; recent: string[] }, Suggestion[]]
+  /** `all`: auf Verlangen (Strg+Leertaste) alle Kriterien und «Enger suchen» */
+  suggest: [{ query: string; caret: number; recent: string[]; all?: boolean }, Suggestion[]]
   /** Zahl der Treffer einer anderen Suche, ohne die gezeigte zu ersetzen */
   count: [{ query: string; fz: boolean }, number]
   act: [{ action: ActionName; key: string }, ActionResult]
@@ -148,7 +215,7 @@ export interface Calls {
   settings: [null, Settings]
   setSettings: [Partial<Settings>, Settings]
   accounts: [null, AccountInfo[]]
-  control: [{ what: 'rebuild' | 'sync' }, null]
+  control: [{ what: 'rebuild' | 'sync' | 'retry' }, null]
   openTab: [{ query: string; isNew: boolean }, null]
 }
 
@@ -167,3 +234,6 @@ export type Reply =
   | { push: 'status'; status: Status }
   | { push: 'changed'; version: number }
   | { push: 'query'; query: string }
+  | { push: 'settings'; settings: Settings }
+  /** Der Dialog «Einstellungen» soll sich in diesem Tab öffnen */
+  | { push: 'open-settings' }

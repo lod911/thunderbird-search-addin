@@ -16,6 +16,7 @@ import {
 } from '../core/convert'
 import { extensionOf, SearchIndex } from '../core/engine'
 import { extractText, isReadable, type PdfReader } from '../core/extract/extract'
+import { SyncLog, withTimeout } from '../core/sync-log'
 import { ARTEN, type Art, type Doc } from '../core/types'
 import type { AccountInfo, AccountStatus, Settings, Status } from '../shared/protocol'
 import type { Store } from './store'
@@ -26,7 +27,17 @@ const FLUSH_COUNT = 300
 const NOTIFY_MS = 300
 const PAGE = 400
 /** So viele Fehler in Folge, dann gilt der Server als nicht erreichbar */
-const MAX_FAILS = 15
+const MAX_FAILS = 6
+/** So lange darf Thunderbird für eine Mail, einen Anhang oder eine Liste brauchen */
+export const READ_TIMEOUT_MS = 30_000
+/** Nach dieser Zeit versucht ein Konto es von selbst wieder, dessen Server nicht antwortete */
+export const RETRY_MS = 120_000
+
+const clock = (ms: number): string =>
+  new Date(ms).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
+
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 const JUNK = new Set(['junk', 'trash'])
 
 const pause = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -40,6 +51,9 @@ interface Queue {
   urgent: string[]
   isRunning: boolean
   fails: number
+  /** Was in Folge scheiterte: Antwortet der Server nicht, lag es nicht an diesen Einträgen */
+  failedInRow: string[]
+  retry: ReturnType<typeof setTimeout> | null
 }
 
 const readPdf: PdfReader = async (bytes, maxChars) => {
@@ -49,6 +63,7 @@ const readPdf: PdfReader = async (bytes, maxChars) => {
 
 export class Indexer {
   readonly index = new SearchIndex()
+  readonly log = new SyncLog()
   private state: Status['state'] = 'laden'
   private readonly ids = new Map<string, number>()
   private readonly byFolder = new Map<string, Set<string>>()
@@ -173,7 +188,7 @@ export class Indexer {
     for (;;) {
       for (const header of page.messages) await run(header)
       if (!page.id) return
-      page = await this.tb.messages.continueList(page.id)
+      page = await withTimeout(this.tb.messages.continueList(page.id), READ_TIMEOUT_MS)
     }
   }
 
@@ -296,12 +311,17 @@ export class Indexer {
           total: 0,
           mails: 0,
           note: '',
+          current: '',
+          since: 0,
+          failed: 0,
         },
         texts: [],
         files: [],
         urgent: [],
         isRunning: false,
         fails: 0,
+        failedInRow: [],
+        retry: null,
       }
       this.queues.set(account.id, queue)
     }
@@ -316,40 +336,45 @@ export class Indexer {
     )
     // Dasselbe Objekt behalten: Ein laufendes Einlesen schreibt seinen Stand hinein
     Object.assign(queue.status, { phase: 'liste', done: 0, total: folders.length, note: '' })
+    this.log.add(account.name, 'info', `Abgleich beginnt: ${folders.length} Ordner`)
     this.notify()
     for (const place of folders) {
+      queue.status.current = place.folder
+      queue.status.since = Date.now()
       try {
         await this.syncFolder(place)
       } catch (error) {
         console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
+        this.log.add(account.name, 'fehler', `Ordner ${place.folder}: ${reasonOf(error)}`)
       }
       queue.status.done += 1
       this.notify()
     }
+    queue.status.current = ''
     this.fillQueue(account.id, queue)
+    this.log.add(
+      account.name,
+      'info',
+      `${queue.status.mails} Mails im Verzeichnis; Text fehlt bei ${queue.texts.length}, Inhalt bei ${queue.files.length} Anhängen`,
+    )
     this.work(queue)
   }
 
   private async syncFolder(place: MailPlace): Promise<void> {
     const { tb } = this
     const withFiles = new Set<number>()
+    const list = (info: Parameters<Tb['messages']['query']>[0]) =>
+      withTimeout(tb.messages.query(info), READ_TIMEOUT_MS)
     await this.each(
-      await tb.messages.query({
-        folderId: place.folderId,
-        attachment: true,
-        messagesPerPage: PAGE,
-      }),
+      await list({ folderId: place.folderId, attachment: true, messagesPerPage: PAGE }),
       (header) => void withFiles.add(header.id),
     )
     const seen = new Set<string>()
-    await this.each(
-      await tb.messages.query({ folderId: place.folderId, messagesPerPage: PAGE }),
-      (header) => {
-        const doc = this.headDoc(header, place, withFiles.has(header.id))
-        seen.add(doc.key)
-        this.mergeHead(doc, header.id)
-      },
-    )
+    await this.each(await list({ folderId: place.folderId, messagesPerPage: PAGE }), (header) => {
+      const doc = this.headDoc(header, place, withFiles.has(header.id))
+      seen.add(doc.key)
+      this.mergeHead(doc, header.id)
+    })
     for (const key of [...this.folderKeys(place.folderId)]) {
       if (!seen.has(key)) this.removeMail(key)
     }
@@ -561,7 +586,20 @@ export class Indexer {
     queue.texts = texts.map((doc) => doc.key)
     queue.files = files
     queue.fails = 0
+    queue.failedInRow = []
     queue.status.mails = mails
+  }
+
+  /** Liest erneut, was beim letzten Mal nicht zu lesen war */
+  retryFailed(): void {
+    this.failed.clear()
+    for (const [accountId, queue] of this.queues) {
+      if (queue.retry) clearTimeout(queue.retry)
+      queue.retry = null
+      this.fillQueue(accountId, queue)
+      this.work(queue)
+    }
+    this.notify()
   }
 
   /** Holt, was die laufende Suche braucht, vor allem anderen */
@@ -605,11 +643,7 @@ export class Indexer {
         continue
       }
       if (queue.fails >= MAX_FAILS) {
-        status.phase = 'fehler'
-        status.note = 'Der Server antwortet nicht. Beim nächsten Abgleich geht es weiter.'
-        queue.texts = []
-        queue.files = []
-        queue.urgent = []
+        this.giveUp(queue)
         return
       }
       const urgent = queue.urgent.pop()
@@ -617,8 +651,9 @@ export class Indexer {
       if (textKey) {
         if (!urgent) enter('text')
         const isAttachment = this.index.get(textKey)?.doc.art === 'anhang'
+        this.mark(queue, textKey)
         const isOk = await (isAttachment ? this.fetchFile(textKey) : this.fetchText(textKey))
-        queue.fails = isOk ? 0 : queue.fails + 1
+        this.count(queue, textKey, isOk)
         if (!urgent) status.done += 1
         status.total = status.done + queue.texts.length
         this.notify()
@@ -627,16 +662,76 @@ export class Indexer {
       const fileKey = this.settings.readAttachments ? queue.files.pop() : undefined
       if (!fileKey) break
       enter('anhang')
+      this.mark(queue, fileKey)
       const isOk = await this.fetchFile(fileKey)
-      queue.fails = isOk ? 0 : queue.fails + 1
+      this.count(queue, fileKey, isOk)
       status.done += 1
       status.total = status.done + queue.files.length
       this.notify()
     }
+    if (status.phase !== 'fertig') {
+      const failed = this.failedOf(status.id)
+      this.log.add(
+        status.name,
+        failed ? 'fehler' : 'info',
+        failed ? `Fertig; nicht lesbar: ${failed}` : 'Fertig: alles gelesen',
+      )
+    }
     status.phase = 'fertig'
     status.note = ''
+    status.current = ''
     status.done = 0
     status.total = 0
+  }
+
+  /** Merkt, woran das Konto gerade liest: So ist zu sehen, wo es hängt */
+  private mark(queue: Queue, key: string): void {
+    const doc = this.index.get(key)?.doc
+    queue.status.current = doc ? `${doc.ordner ?? ''} › ${doc.titel}` : ''
+    queue.status.since = Date.now()
+  }
+
+  private count(queue: Queue, key: string, isOk: boolean): void {
+    queue.status.current = ''
+    if (isOk) {
+      queue.fails = 0
+      queue.failedInRow = []
+    } else {
+      queue.fails += 1
+      queue.failedInRow.push(key)
+    }
+  }
+
+  /** Der Server antwortet nicht: aufhören und es später von selbst wieder versuchen */
+  private giveUp(queue: Queue): void {
+    const { status } = queue
+    // An den Einträgen lag es nicht: Sie gelten weiter als ausstehend
+    for (const key of queue.failedInRow) this.failed.delete(key)
+    const at = Date.now() + RETRY_MS
+    status.phase = 'fehler'
+    status.current = ''
+    status.note = `Der Server antwortet nicht; neuer Versuch um ${clock(at)}.`
+    this.log.add(status.name, 'fehler', `${MAX_FAILS} Fehler in Folge. ${status.note}`)
+    queue.texts = []
+    queue.files = []
+    queue.urgent = []
+    if (queue.retry) clearTimeout(queue.retry)
+    queue.retry = setTimeout(() => {
+      queue.retry = null
+      this.log.add(status.name, 'info', 'Neuer Versuch')
+      this.fillQueue(status.id, queue)
+      this.state = 'abgleich'
+      this.work(queue)
+    }, RETRY_MS)
+  }
+
+  private failedOf(accountId: string): number {
+    let count = 0
+    for (const key of this.failed) {
+      const folderId = this.index.get(key)?.doc.ref.folderId
+      if (folderId && this.accountOf.get(folderId) === accountId) count += 1
+    }
+    return count
   }
 
   private async idOf(doc: Doc): Promise<number | null> {
@@ -645,7 +740,10 @@ export class Indexer {
     if (known !== undefined) return known
     const { folderId, headerMessageId } = doc.ref
     if (!folderId || !headerMessageId) return null
-    const found = await this.tb.messages.query({ folderId, headerMessageId })
+    const found = await withTimeout(
+      this.tb.messages.query({ folderId, headerMessageId }),
+      READ_TIMEOUT_MS,
+    )
     const id = found.messages[0]?.id
     if (id === undefined) return null
     this.ids.set(key, id)
@@ -674,6 +772,12 @@ export class Indexer {
       .catch((error: unknown) => {
         console.warn('[Linus-Suche] nicht gelesen', key, error)
         this.failed.add(key)
+        const doc = this.index.get(key)?.doc
+        this.log.add(
+          doc?.konto ?? '',
+          'fehler',
+          `${doc?.ordner ?? ''} › ${doc?.titel ?? key}: ${reasonOf(error)}`,
+        )
         return false
       })
       .finally(() => this.inFlight.delete(key))
@@ -693,7 +797,9 @@ export class Indexer {
         this.failed.add(key)
         return true
       }
-      const body = readParts(await this.tb.messages.getFull(id, { decrypt: false }))
+      const body = readParts(
+        await withTimeout(this.tb.messages.getFull(id, { decrypt: false }), READ_TIMEOUT_MS),
+      )
       // Inzwischen kann die Mail verschoben oder gelöscht sein
       const now = this.index.get(key)?.doc
       if (!now) return true
@@ -732,7 +838,10 @@ export class Indexer {
         this.failed.add(key)
         return true
       }
-      const file = await this.tb.messages.getAttachmentFile(id, doc.ref.part)
+      const file = await withTimeout(
+        this.tb.messages.getAttachmentFile(id, doc.ref.part),
+        READ_TIMEOUT_MS,
+      )
       let text = ''
       try {
         if (isReadable(extensionOf(doc.titel), file.size)) {
@@ -820,18 +929,26 @@ export class Indexer {
     const counts = Object.fromEntries(ARTEN.map((art) => [art, 0])) as Record<Art, number>
     let textMissing = 0
     let filesMissing = 0
+    let failed = 0
     for (const entry of this.index.entries) {
       if (!entry.live) continue
       counts[entry.doc.art] += 1
-      if (entry.doc.art === 'mail' && !entry.doc.textDa) textMissing += 1
-      if (entry.doc.art === 'anhang' && !entry.doc.textDa) filesMissing += 1
+      if (entry.doc.textDa) continue
+      // Was sich nicht lesen liess, steht nicht mehr aus: Es zählt für sich
+      if (this.failed.has(entry.doc.key)) failed += 1
+      else if (entry.doc.art === 'mail') textMissing += 1
+      else if (entry.doc.art === 'anhang') filesMissing += 1
     }
     return {
       state: this.settings.isPaused && this.state === 'abgleich' ? 'pause' : this.state,
       counts,
-      accounts: [...this.queues.values()].map((queue) => ({ ...queue.status })),
+      accounts: [...this.queues.values()].map((queue) => ({
+        ...queue.status,
+        failed: this.failedOf(queue.status.id),
+      })),
       textMissing,
       filesMissing,
+      failed,
       version: this.index.version,
     }
   }

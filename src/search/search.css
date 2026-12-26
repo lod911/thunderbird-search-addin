@@ -10,6 +10,27 @@
   align-items: center;
   padding: 10px 12px 6px;
 }
+.bar .brand {
+  font-size: 14px;
+  white-space: nowrap;
+}
+.bar .cmd {
+  white-space: nowrap;
+}
+/* Wird es eng, weicht zuerst der Name, dann die Beschriftung */
+@media (max-width: 1000px) {
+  .bar .brand {
+    display: none;
+  }
+}
+.status .state {
+  min-height: 24px;
+  padding: 0 6px;
+  margin-left: -6px;
+}
+.status button.warn {
+  color: var(--warn);
+}
 .qwrap {
   position: relative;
   flex: 1;
@@ -202,10 +223,31 @@
   padding: 0 6px;
   font-size: 11px;
 }
-.chip .x {
+.chip .x,
+.chip .sw {
   min-height: 20px;
   padding: 0 3px;
   border-radius: 10px;
+}
+.chip:has(.sw) {
+  padding-left: 3px;
+}
+.chip .sw {
+  color: var(--dim);
+}
+/* Ausgeschaltet: bleibt lesbar stehen, durchgestrichen und in eigener Farbe */
+.chip.off {
+  background: none;
+  border-style: dotted;
+  border-color: var(--off, var(--dim));
+  color: var(--off, var(--dim));
+}
+.chip.off .what {
+  text-decoration: line-through;
+}
+.chip.off .dim,
+.chip.off .sw {
+  color: inherit;
 }
 .cols {
   flex: 1;
@@ -313,30 +355,57 @@
   display: flex;
   flex-direction: column;
 }
+.groupbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+}
+.groupbar .chip {
+  border-color: transparent;
+}
 .thead {
   display: grid;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--pane);
   padding-right: 12px;
 }
 .hc {
   position: relative;
   min-width: 0;
   display: flex;
+  align-items: center;
 }
-.hc button {
+.hc > button {
   flex: 1;
   min-width: 0;
   justify-content: flex-start;
-  font-weight: 600;
-  color: var(--dim);
+  font-weight: 700;
+  color: var(--ink);
   border-radius: 0;
-  padding: 3px 8px;
+  padding: 6px 2px 6px 8px;
 }
 .hc .arrow {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--acc);
+}
+.colmenu > summary {
+  border: none;
+  min-height: 22px;
+  padding: 0 5px;
+  color: var(--dim);
+  font-weight: 700;
+}
+.colmenu > summary:hover,
+.colmenu[open] > summary {
+  background: var(--hover);
+  color: var(--ink);
+}
+.colmenu .pop {
+  min-width: 210px;
+  font-weight: 400;
 }
 .grip {
   position: absolute;
@@ -378,7 +447,7 @@
   display: grid;
   grid-template-rows: 24px;
   cursor: default;
-  padding-top: 1px;
+  padding-top: 4px;
 }
 .row.entry.tall {
   grid-template-rows: 24px 18px;
@@ -437,6 +506,7 @@
   background: var(--bg);
   justify-content: flex-start;
   padding: 0 8px;
+  font-size: 13.5px;
 }
 .row.divider {
   display: flex;
@@ -556,7 +626,48 @@
   font-size: 12px;
 }
 .preview .file {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 22px;
+  padding: 1px 4px;
+  margin-left: -4px;
+  text-align: left;
+}
+/* Fundstellen im Objekt rechts: hinterlegt wie «Im Text suchen» in Linus-Mail */
+.preview b.h {
+  background: var(--mark, #ffe066);
+  color: #1f2328;
+  font-weight: inherit;
+  border-radius: 2px;
+}
+.preview .mode {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.preview .body:not(.formatted) .mode {
+  margin: -12px -14px 12px;
+}
+.preview .body.formatted {
+  padding: 0;
+  white-space: normal;
+}
+.mailframe {
   display: block;
+  width: 100%;
+  height: 300px;
+  border: none;
+  background: #fff;
 }
 .preview .body {
   position: relative;
@@ -692,6 +803,176 @@
   box-shadow: 0 12px 40px var(--shadow);
   display: flex;
   flex-direction: column;
+}
+.dialog.settings {
+  width: min(680px, 94vw);
+}
+.dialog.sync {
+  width: min(900px, 96vw);
+}
+.dialog .tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.dialog .tabs button {
+  border-radius: 6px 6px 0 0;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.dialog .tabs button[aria-selected="true"] {
+  border-bottom-color: var(--acc);
+  color: var(--acc);
+  font-weight: 600;
+}
+.dialog .field {
+  padding: 2px 0;
+}
+.dialog .field .grow,
+.dialog .buttons .grow,
+.dialog .keys .grow,
+.cmdlist .grow {
+  flex: 1;
+}
+.dialog .field .hint {
+  display: block;
+  margin: -2px 0 4px 22px;
+  font-size: 12px;
+}
+.dialog .field input[type="color"] {
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+}
+.dialog .small {
+  font-size: 12px;
+  margin-top: 12px;
+}
+.dialog .buttons {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.dialog .lead {
+  margin-top: 12px;
+}
+.dialog .warn {
+  color: var(--warn);
+}
+table.accounts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+table.accounts th,
+table.accounts td {
+  text-align: left;
+  vertical-align: top;
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+table.accounts th {
+  font-weight: 700;
+  white-space: nowrap;
+}
+table.accounts .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+table.accounts .now {
+  overflow-wrap: anywhere;
+}
+ol.log {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 34vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font:
+    12px / 1.5 ui-monospace,
+    monospace;
+  user-select: text;
+}
+ol.log li {
+  display: flex;
+  gap: 10px;
+  padding: 1px 8px;
+  border-bottom: 1px solid var(--line);
+}
+ol.log li:last-child {
+  border-bottom: none;
+}
+ol.log time {
+  color: var(--dim);
+  white-space: nowrap;
+}
+ol.log .who {
+  min-width: 110px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+ol.log .what {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.dialog.commands {
+  top: 12vh;
+  width: min(640px, 94vw);
+}
+.cmdfield {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+}
+.cmdfield input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font-size: 16px;
+  color: var(--ink);
+}
+.cmdlist {
+  overflow: auto;
+  max-height: 52vh;
+  padding: 4px 0;
+}
+.cmdlist .it {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 14px;
+  cursor: default;
+}
+.cmdlist .it.on {
+  background: var(--sel);
+}
+.cmdlist .t {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.cmdlist .from {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.cmdlist p {
+  padding: 8px 14px;
+}
+.dialog.commands .keys {
+  border-radius: 0 0 10px 10px;
 }
 .dialog header {
   display: flex;

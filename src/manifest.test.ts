@@ -55,7 +55,6 @@ describe('manifest.json', () => {
       'messagesRead',
       'addressBooks',
       'compose',
-      'menus',
       'storage',
       'tabs',
       'unlimitedStorage',
@@ -63,8 +62,15 @@ describe('manifest.json', () => {
     expect(JSON.stringify(manifest.permissions)).not.toMatch(/https?:|<all_urls>|\*/)
   })
 
-  it('zeigt den Knopf «Suchen» in jedem Bereich von Thunderbird', () => {
-    expect(manifest.browser_action).toMatchObject({ allowed_spaces: [] })
+  it('hat keinen Knopf von Thunderbirds Gnaden: Die drei Teile der oberen Leiste baut das Experiment, einzeln ausblendbar', () => {
+    expect(manifest.browser_action).toBeUndefined()
+  })
+
+  it('gibt Strg+Umschalt+P nicht selbst vor: Die Taste gehört dem Befehlsmenü von Linus-Kalender', () => {
+    const keys = Object.values(
+      manifest.commands as Record<string, { suggested_key?: { default?: string } }>,
+    ).map((command) => command.suggested_key?.default)
+    expect(keys).not.toContain('Ctrl+Shift+P')
   })
 
   it('bietet Befehle für das Schnellfeld, die Suche und einen neuen Such-Tab', () => {

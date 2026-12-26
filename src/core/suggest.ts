@@ -96,13 +96,47 @@ function valuesOf(key: CriterionKey, typed: string, vocab: Vocabulary): [string,
   }
 }
 
+/**
+ * @param all Auf Verlangen (Strg+Leertaste): alle Kriterien und «Enger suchen» zu den Wörtern der
+ *   Eingabe, auch wenn gerade nichts getippt wird
+ */
 export function suggest(
   query: string,
   caret: number,
   vocab: Vocabulary,
   recent: readonly string[],
+  all = false,
 ): Suggestion[] {
   const out: Suggestion[] = []
+  /** Firmen und Personen, die zu einem Wort passen: Das Wort wird zum Kriterium */
+  const narrowBy = (word: { value: string; start: number; end: number }) => {
+    const typed = fold(word.value)
+    if (typed.length < 3) return
+    const narrow = (text: string, hint: string) => {
+      if (out.some((each) => each.text === text)) return
+      out.push({
+        group: 'Enger suchen',
+        text,
+        hint,
+        start: word.start,
+        end: word.end,
+        insert: `${text} `,
+      })
+    }
+    for (const firm of vocab.firmen) {
+      if (out.length >= MAX_VALUES) break
+      if (rank(fold(firm), typed) >= 4) narrow(criterionText('firma', firm), 'nur diese Firma')
+    }
+    for (const person of vocab.personen) {
+      if (out.length >= MAX_VALUES) break
+      if (rank(fold(`${person.name} ${person.adr}`), typed) >= 5) {
+        narrow(
+          criterionText('von', person.adr),
+          [person.name, person.firma].filter(Boolean).join(' · '),
+        )
+      }
+    }
+  }
   if (!query.trim()) {
     for (const whole of recent.slice(0, MAX_RECENT)) {
       out.push({
@@ -122,14 +156,14 @@ export function suggest(
     }
     return out
   }
-  const token = parse(query).find((each) => caret >= each.start && caret <= each.end)
-  if (!token) return out
-  if (token.kind !== 'wort') {
+  const tokens = parse(query)
+  const token = tokens.find((each) => caret >= each.start && caret <= each.end)
+  if (token && token.kind !== 'wort') {
     const typed = fold(token.value)
     const values = valuesOf(token.key, typed, vocab)
     // Steht der Wert schon vollständig da, gibt es nichts mehr vorzuschlagen
-    if (values.some(([value]) => fold(value) === typed)) return out
-    for (const [value, hint] of values) {
+    const isComplete = values.some(([value]) => fold(value) === typed)
+    for (const [value, hint] of isComplete ? [] : values) {
       const text = criterionText(token.key, value)
       out.push({
         group: `${CRITERIA[token.key].label}: mögliche Werte`,
@@ -140,8 +174,26 @@ export function suggest(
         insert: `${text} `,
       })
     }
+    if (out.length || !all) return out
+  }
+  if (all) {
+    for (const word of tokens) if (word.kind === 'wort' && !word.genau) narrowBy(word)
+    // Das Kriterium kommt an die Stelle des Cursors, mit Abstand zum Wort davor
+    const lead = caret > 0 && !/\s/.test(query.charAt(caret - 1)) ? ' ' : ''
+    for (const key of CRITERION_KEYS) {
+      if (key === 'konversation') continue
+      out.push({
+        group: 'Kriterien',
+        text: `${key}:`,
+        hint: `${CRITERIA[key].hint} · ${arts(key)}`,
+        start: caret,
+        end: caret,
+        insert: `${lead}${key}:`,
+      })
+    }
     return out
   }
+  if (token?.kind !== 'wort') return out
   if (token.genau || caret !== token.end) return out
   const typed = fold(token.value)
   for (const key of CRITERION_KEYS) {
@@ -157,30 +209,7 @@ export function suggest(
       insert: `${key}:`,
     })
   }
-  if (typed.length >= 3) {
-    const narrow = (text: string, hint: string) =>
-      out.push({
-        group: 'Enger suchen',
-        text,
-        hint,
-        start: token.start,
-        end: token.end,
-        insert: `${text} `,
-      })
-    for (const firm of vocab.firmen) {
-      if (out.length >= MAX_VALUES) break
-      if (rank(fold(firm), typed) >= 4) narrow(criterionText('firma', firm), 'nur diese Firma')
-    }
-    for (const person of vocab.personen) {
-      if (out.length >= MAX_VALUES) break
-      if (rank(fold(`${person.name} ${person.adr}`), typed) >= 5) {
-        narrow(
-          criterionText('von', person.adr),
-          [person.name, person.firma].filter(Boolean).join(' · '),
-        )
-      }
-    }
-  }
+  narrowBy(token)
   return out
 }
 
@@ -192,7 +221,9 @@ export function applySuggestion(
   if (suggestion.whole !== undefined) {
     return { query: suggestion.whole, caret: suggestion.whole.length }
   }
-  const next =
-    query.slice(0, suggestion.start) + suggestion.insert + query.slice(suggestion.end).trimStart()
+  const rest = query.slice(suggestion.end).trimStart()
+  // Nach «von:» wird weitergetippt: Was dahinter steht, bleibt ein eigenes Stück
+  const gap = rest && suggestion.insert.endsWith(':') ? ' ' : ''
+  const next = query.slice(0, suggestion.start) + suggestion.insert + gap + rest
   return { query: next, caret: suggestion.start + suggestion.insert.length }
 }

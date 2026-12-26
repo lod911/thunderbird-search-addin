@@ -72,7 +72,7 @@ describe('Wege zur Suche', () => {
     expect(await client.tabCount()).toBe(1)
   })
 
-  it('Enter im Schnellfeld öffnet den besten Treffer', async () => {
+  it('Umschalt+Enter im Schnellfeld öffnet den besten Treffer', async () => {
     await client.clickToolbarButton()
     await client.waitFor('Schnellfeld', () => client.isQuickOpen())
     await client.inQuick(async () => {
@@ -81,7 +81,7 @@ describe('Wege zur Suche', () => {
       await client.waitForText('.found .it.on', 'Rechnung 2025-118')
       await client.page(`
         const input = content.document.querySelector('input');
-        input.dispatchEvent(new content.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`)
+        input.dispatchEvent(new content.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));`)
     })
     await client.waitFor(
       'Mail-Tab',
@@ -196,7 +196,7 @@ describe('Einstellungen', () => {
   const openSettings = async () => {
     await client.chrome(`tabmail().switchToTab(tabmail().tabInfo.find(isSearchTab));`)
     await client.waitForSearchTab()
-    await client.click('.status button[title="Einstellungen"]')
+    await client.click('.searchbar button[title="Einstellungen"]')
     await client.waitForText('.dialog h2', 'Einstellungen')
   }
 
@@ -229,16 +229,16 @@ describe('Einstellungen', () => {
       await client.click('.found .all')
     })
     await client.waitForSearchTab()
-    await client.click('.status button[title="Einstellungen"]')
+    await client.click('.searchbar button[title="Einstellungen"]')
     await client.waitForText('.dialog h2', 'Einstellungen')
     await client.click('.dialog label', 'Strg+F öffnet Linus-Suche')
     await sleep(400)
   })
 
   it('ein ausgenommenes Konto wird nicht durchsucht', async () => {
-    await client.click('.dialog label', 'Konto «Lokale Ordner»')
+    await client.click('.dialog label', 'Konto einlesen: Lokale Ordner')
     await client.waitForText('.status .counts', '0 Mails · 0 Anhänge · 1 Termine')
-    await client.click('.dialog label', 'Konto «Lokale Ordner»')
+    await client.click('.dialog label', 'Konto einlesen: Lokale Ordner')
     await client.waitForText('.status .counts', '5 Mails · 4 Anhänge · 1 Termine', 60_000)
   })
 
@@ -251,7 +251,7 @@ describe('Einstellungen', () => {
     await client.click('.dialog button[aria-label="Schliessen"]')
     expect(await client.search('mietwagen')).toEqual([])
     expect(await client.search('offerte-albanien')).toContain('Offerte-Albanien.pdf')
-    await client.click('.status button[title="Einstellungen"]')
+    await client.click('.searchbar button[title="Einstellungen"]')
     await client.click('.dialog label', 'Inhalt von Anhängen')
     await client.click('.dialog button[aria-label="Schliessen"]')
     await client.search('mietwagen')

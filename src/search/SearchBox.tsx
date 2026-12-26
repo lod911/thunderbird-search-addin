@@ -26,15 +26,18 @@ export function SearchBox(props: Props) {
   const caret = useRef<number | null>(null)
   const asked = useRef(0)
 
-  const ask = (text: string, at: number) => {
+  /** @param all Auf Verlangen (Strg+Leertaste): alle Kriterien und «Enger suchen» */
+  const ask = (text: string, at: number, all = false) => {
     asked.current += 1
     const mine = asked.current
-    void client.call('suggest', { query: text, caret: at, recent: [...recent] }).then((found) => {
-      if (mine !== asked.current) return
-      setItems(found)
-      setActive(-1)
-      setOpen(found.length > 0)
-    })
+    void client
+      .call('suggest', { query: text, caret: at, recent: [...recent], all })
+      .then((found) => {
+        if (mine !== asked.current) return
+        setItems(found)
+        setActive(-1)
+        setOpen(found.length > 0)
+      })
   }
 
   // Nach dem Einsetzen eines Vorschlags steht der Cursor hinter dem Eingesetzten
@@ -61,7 +64,11 @@ export function SearchBox(props: Props) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     const isMenu = isOpen && items.length > 0
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === ' ' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault()
+      const input = event.currentTarget as HTMLInputElement
+      ask(input.value, input.selectionStart ?? input.value.length, true)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
       if (isMenu) setActive((old) => Math.max(-1, Math.min(items.length - 1, old + step)))
@@ -160,6 +167,9 @@ export function SearchBox(props: Props) {
             </span>
             <span>
               <Kbd>Esc</Kbd> schliessen
+            </span>
+            <span>
+              <Kbd>Strg</Kbd>+<Kbd>Leertaste</Kbd> alle Kriterien
             </span>
           </div>
         </div>

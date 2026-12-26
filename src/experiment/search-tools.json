@@ -82,21 +82,27 @@
         "parameters": []
       },
       {
-        "name": "setTakeover",
+        "name": "setChrome",
         "type": "function",
         "async": true,
-        "description": "Ob Strg+F und Strg+Umschalt+F über den Sammlungen Linus-Suche öffnen.",
-        "parameters": [{ "name": "isOn", "type": "boolean" }]
+        "description": "Was Linus-Suche an Thunderbirds Hauptfenster einrichtet: Tasten, die drei Teile in der oberen Leiste, ausgeblendete Teile von Thunderbirds eigener Suche.",
+        "parameters": [{ "name": "options", "type": "any" }]
       },
       {
-        "name": "setSearchBarHidden",
+        "name": "quickPlace",
         "type": "function",
         "async": true,
-        "description": "Blendet Thunderbirds Suchfeld in der oberen Leiste aus oder ein.",
-        "parameters": [{ "name": "isHidden", "type": "boolean" }]
+        "description": "Der Bereich, in dem der User steht, für «Direkt suchen»: Mail, Kalender, Aufgaben, Adressbuch oder überall.",
+        "parameters": []
       }
     ],
     "events": [
+      {
+        "name": "onQuick",
+        "type": "function",
+        "description": "«Direkt suchen» ist verlangt: über die Taste, das Suchfeld oder den Knopf in der oberen Leiste.",
+        "parameters": [{ "name": "details", "type": "any" }]
+      },
       {
         "name": "onFind",
         "type": "function",

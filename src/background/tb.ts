@@ -93,6 +93,32 @@ export type Place =
   | { kind: 'tasks' }
   | { kind: 'addressbook' }
 
+/** Der Bereich für «Direkt suchen»; `label` leer: überall */
+export interface QuickPlace {
+  area: 'mail' | 'calendar' | 'tasks' | 'addressbook' | 'all'
+  label: string
+}
+
+export interface QuickDetails extends QuickPlace {
+  source: 'key' | 'field' | 'button'
+  /** Wo das Suchfeld der oberen Leiste am Bildschirm steht */
+  anchor?: { left: number; top: number; width: number }
+}
+
+/** Was das Experiment am Hauptfenster einrichtet */
+export interface ChromeOptions {
+  takeCtrlF: boolean
+  forceQuickKey: boolean
+  /** Das Kürzel für «Direkt suchen», wie Thunderbird es führt, etwa «Ctrl+Shift+Space» */
+  quickKey: string
+  hideSearchBar: boolean
+  hideQuickFilter: boolean
+  hideSearchMenus: boolean
+  showQuickField: boolean
+  showQuickButton: boolean
+  showSearchButton: boolean
+}
+
 interface TbEvent<Listener> {
   addListener(listener: Listener, ...extra: unknown[]): void
 }
@@ -183,6 +209,8 @@ export interface Tb {
   runtime: {
     getURL(path: string): string
     connect(info: { name: string }): TbPort
+    /** An ein anderes Add-in; scheitert, wenn es fehlt oder nicht zuhört */
+    sendMessage(extensionId: string, message: unknown): Promise<unknown>
     onConnect: TbEvent<(port: TbPort) => void>
     onMessageExternal: TbEvent<
       (message: unknown, sender: { id?: string }) => Promise<unknown> | undefined
@@ -195,13 +223,11 @@ export interface Tb {
       set(items: Record<string, unknown>): Promise<void>
     }
   }
-  menus: {
-    create(info: Record<string, unknown>): void
-    removeAll(): Promise<void>
-    onClicked: TbEvent<(info: { menuItemId: string | number }) => void>
+  commands: {
+    onCommand: TbEvent<(command: string) => void>
+    getAll(): Promise<{ name?: string; shortcut?: string }[]>
+    onChanged?: TbEvent<() => void>
   }
-  browserAction: { onClicked: TbEvent<() => void> }
-  commands: { onCommand: TbEvent<(command: string) => void> }
   i18n: { getMessage(name: string): string }
   searchTools: {
     listItems(): Promise<TbItem[]>
@@ -213,8 +239,9 @@ export interface Tb {
     openContact(contactId: string): Promise<void>
     currentPlace(): Promise<Place>
     hideAddressBar(): Promise<boolean>
-    setTakeover(isOn: boolean): Promise<void>
-    setSearchBarHidden(isHidden: boolean): Promise<void>
+    setChrome(options: ChromeOptions): Promise<void>
+    quickPlace(): Promise<QuickPlace>
+    onQuick: TbEvent<(details: QuickDetails) => void>
     onFind: TbEvent<(place: Place) => void>
     onCalendarChanged: TbEvent<() => void>
   }

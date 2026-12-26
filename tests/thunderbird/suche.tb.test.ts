@@ -222,6 +222,53 @@ describe('Eingrenzen', () => {
     expect(await client.value('input.q')).toBe('albanien von:mira.keller@reisewerk.example ')
   })
 
+  it('Umschalt+Klick schaltet einen Schalter aus, ohne ihn zu löschen, und wieder ein', async () => {
+    await client.search('albanien art:mail')
+    await client.waitForTitles([ANTWORT, OFFERTE, 'Protokoll Vorstand'])
+    const shiftClick = () =>
+      client.page(`
+        content.document.querySelector('.chip')
+          .dispatchEvent(new content.MouseEvent('click', { bubbles: true, shiftKey: true }));`)
+    await shiftClick()
+    await client.settled()
+    // Der Schalter bleibt lesbar stehen, durchgestrichen; die Suche gilt ohne ihn
+    expect(await client.value('input.q')).toBe('albanien #art:mail')
+    expect(await client.texts('.chip.off')).toEqual(['Art: mail'])
+    expect(
+      await client.page<string>(
+        `return content.getComputedStyle(content.document.querySelector('.chip.off .what')).textDecorationLine`,
+      ),
+    ).toBe('line-through')
+    expect(await client.total()).toBe('5 Treffer')
+    await client.screenshot('63-schalter-aus.png')
+    await shiftClick()
+    await client.settled()
+    expect(await client.value('input.q')).toBe('albanien art:mail')
+    expect(await client.count('.chip.off')).toBe(0)
+    await client.waitForTitles([ANTWORT, OFFERTE, 'Protokoll Vorstand'])
+  })
+
+  it('Strg+Leertaste listet alle Kriterien und «Enger suchen», ohne dass getippt wird', async () => {
+    await client.search('reisewerk ')
+    // Hinter dem Wort steht ein Leerzeichen: Beim Tippen käme hier kein Vorschlag
+    expect(await client.count('.sug .it')).toBe(0)
+    await client.focusPage('input.q')
+    await client.keys([' '], [KEY.control])
+    await client.waitForText('.sug .it .k', 'anhang:')
+    const narrow = (await client.texts('.sug .it .k')).filter((text) => text.startsWith('firma:'))
+    expect(narrow.join(' ').toLowerCase()).toContain('reisewerk')
+    const groups = await client.texts('.sug .cap')
+    expect(groups).toEqual(['Enger suchen', 'Kriterien'])
+    const criteria = await client.texts('.sug .it .k')
+    expect(criteria).toContain('von:')
+    expect(criteria).toContain('anhang:')
+    expect(criteria.length).toBeGreaterThan(15)
+    // Die Taste hat kein Leerzeichen getippt
+    expect(await client.value('input.q')).toBe('reisewerk ')
+    await client.screenshot('64-alle-kriterien.png')
+    await client.keys([KEY.escape])
+  })
+
   it('gruppiert und sortiert', async () => {
     await client.search('albanien')
     await client.page(`
@@ -230,15 +277,29 @@ describe('Eingrenzen', () => {
       select.dispatchEvent(new content.Event('change', { bubbles: true }));`)
     await client.waitForText('.row.group', 'Mails')
     expect((await client.texts('.row.group')).map((text) => text.replace(/\d+$/, ''))).toEqual([
-      'Mails',
-      'Anhänge',
-      'Aufgaben',
+      'Art: Mails',
+      'Art: Anhänge',
+      'Art: Aufgaben',
     ])
+    expect((await client.texts('.groupbar')).join('')).toContain('Gruppiert nach')
     await client.screenshot('07-gruppiert.png')
-    await client.page(`
-      const select = content.document.querySelector('.tools select');
-      select.value = '';
-      select.dispatchEvent(new content.Event('change', { bubbles: true }));`)
+    // Wie in Linus-Aufgaben: alle Gruppen zu, eine wieder auf, alle auf
+    await client.click('.groupbar button', 'Alle zuklappen')
+    await client.waitFor('alle zu', async () => (await client.count('.row.entry')) === 0)
+    expect(await client.count('.row.group')).toBe(3)
+    await client.click('.row.group', 'Art: Aufgaben')
+    await client.waitFor('eine auf', async () => (await client.count('.row.entry')) === 1)
+    expect(await client.titles()).toEqual(['Pass verlängern'])
+    await client.click('.groupbar button', 'Alle aufklappen')
+    await client.waitFor('alle auf', async () => (await client.count('.row.entry')) === 5)
+    // Das Kreuz am Schalter hebt die Gruppierung auf
+    await client.click('.groupbar .chip button')
+    await client.waitFor('ohne Gruppen', async () => (await client.count('.row.group')) === 0)
+    // Aus dem Menü einer Spalte lässt sich nach ihr gruppieren
+    await client.click('.thead .colmenu button', 'Nach Zeitraum gruppieren')
+    await client.waitForText('.row.group', 'Zeitraum: ')
+    await client.click('.thead .colmenu button', 'Gruppierung aufheben')
+    await client.waitFor('ohne Gruppen', async () => (await client.count('.row.group')) === 0)
     await client.click('.thead button', 'Datum')
     await sleep(400)
     const first = await client.titles()

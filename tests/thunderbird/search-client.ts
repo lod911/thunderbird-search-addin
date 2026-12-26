@@ -412,12 +412,74 @@ export class SearchClient {
     await this.waitFor('Fenster zu', async () => (await this.composeWindows()).length === 0)
   }
 
-  /** Klickt den Knopf «Suchen» in Thunderbirds oberer Leiste */
-  clickToolbarButton(): Promise<boolean> {
-    return this.chrome(`
-      const button = mainWindow().document.querySelector('#unifiedToolbarContent button[extension="search-addin@lod911"]');
+  /** Klickt einen der drei Teile von Linus-Suche in Thunderbirds oberer Leiste */
+  clickToolbarButton(which: 'quick' | 'search' | 'field' = 'quick'): Promise<boolean> {
+    return this.chrome(
+      `const button = mainWindow().document.getElementById('linus-suche-' + arguments[0]);
       button?.click();
-      return Boolean(button);`)
+      return Boolean(button);`,
+      [which],
+    )
+  }
+
+  /** Die sichtbaren Teile von Linus-Suche in Thunderbirds oberer Leiste, von links nach rechts */
+  toolbarParts(): Promise<string[]> {
+    return this.chrome(`
+      const bar = mainWindow().document.getElementById('linus-suche-bar');
+      return bar ? [...bar.querySelectorAll('button')]
+        .filter((part) => mainWindow().getComputedStyle(part).display !== 'none')
+        .map((part) => part.id.replace('linus-suche-', '')) : [];`)
+  }
+
+  /** Ob ein Teil von Thunderbird zu sehen wäre: im Hauptfenster oder in der Ansicht mit Ordnern */
+  isVisible(selector: string, where: 'main' | 'pane' = 'main'): Promise<boolean> {
+    return this.chrome(
+      `const [selector, where] = arguments;
+      const win = where === 'pane' ? tabmail().currentAbout3Pane : mainWindow();
+      const part = win.document.querySelector(selector);
+      if (!part) return false;
+      const display = win.getComputedStyle(part).display;
+      if (display) return display !== 'none';
+      // In einem geschlossenen Menü hat nichts einen berechneten Stil: Ein Doppel mit derselben
+      // Kennung, kurz ins Fenster gehängt, zeigt, ob eine Regel es ausblendet
+      const twin = part.cloneNode(false);
+      win.document.documentElement.append(twin);
+      const shown = win.getComputedStyle(twin).display !== 'none';
+      twin.remove();
+      return shown;`,
+      [selector, where],
+    )
+  }
+
+  /** Wählt die oberste Mail des Ordners, mit Fokus in der Liste; gibt ihren Betreff zurück */
+  async selectFirstMail(folder: string): Promise<string> {
+    await this.showFolder(folder)
+    return this.chrome(`
+      const pane = tabmail().currentAbout3Pane;
+      pane.threadTree.selectedIndex = 0;
+      pane.threadTree.table.body.focus();
+      return pane.gDBView.hdrForFirstSelectedMessage.mime2DecodedSubject;`)
+  }
+
+  /** «Ordner: Betreff» der gewählten Mail, wenn der gezeigte Tab Ordner zeigt und eine gewählt ist */
+  selectedMail(): Promise<string | null> {
+    return this.chrome(`
+      const pane = tabmail().currentAbout3Pane;
+      const header = pane?.gDBView?.hdrForFirstSelectedMessage;
+      return header && pane.gDBView.selection.count === 1
+        ? pane.gFolder.name + ': ' + header.mime2DecodedSubject : null;`)
+  }
+
+  /** Titel des Fensters «Direkt suchen» */
+  quickTitle(): Promise<string> {
+    // Thunderbird hängt seinen eigenen Namen an
+    return this.chrome(
+      `return (quickWindow()?.document.title ?? '').replace(/ [–-] Mozilla Thunderbird.*$/, '');`,
+    )
+  }
+
+  closeQuick(): Promise<void> {
+    return this.chrome(`quickWindow()?.close();`)
   }
 
   isSearchBarVisible(): Promise<boolean> {
@@ -494,6 +556,41 @@ export class SearchClient {
       ),
     )
     await sleep(60)
+  }
+
+  /** Was der Rahmen mit der formatierten Mail zeigt; `null`: Es gibt (noch) keinen */
+  mailFrame(): Promise<{
+    text: string
+    /** Zahl der hinterlegten Fundstellen und ihr Wortlaut */
+    marks: number
+    marked: string[]
+    bold: number
+    /** Schriftfarbe des ersten Absatzes: Die Gestaltung des Absenders gilt */
+    color: string
+    scripts: number
+    /** Alles, was noch eine Adresse laden oder ansteuern könnte */
+    loading: string[]
+    height: number
+  } | null> {
+    return this.page(`
+      const frame = content.document.querySelector('.mailframe');
+      const doc = frame?.contentDocument;
+      if (!doc?.body || !doc.body.childNodes.length) return null;
+      const win = frame.contentWindow;
+      const found = win.CSS.highlights.get('ls-find');
+      const first = doc.querySelector('p');
+      return {
+        text: doc.body.textContent,
+        marks: found?.size ?? 0,
+        marked: found ? [...found].map((range) => range.toString()) : [],
+        bold: doc.querySelectorAll('b').length,
+        color: first ? win.getComputedStyle(first).color : '',
+        scripts: doc.querySelectorAll('script').length,
+        loading: [...doc.querySelectorAll('[src], [href], [onerror], [srcset]')]
+          .filter((el) => !(el.getAttribute('src') ?? '').startsWith('data:'))
+          .map((el) => el.outerHTML.slice(0, 80)),
+        height: frame.clientHeight,
+      };`)
   }
 
   titles(): Promise<string[]> {
