@@ -1,7 +1,7 @@
 // Was Suchseite und Hintergrund einander sagen. Das Suchverzeichnis lebt im Hintergrund; die
 // Seiten sind dünn und fragen über eine Leitung (`runtime.connect`).
 import type { LinusCommand } from '../core/commands/conversation'
-import type { FacetGroup, GroupKey, Reason, Sort } from '../core/engine'
+import type { ColumnFilter, FacetGroup, GroupKey, Reason, Sort } from '../core/engine'
 import type { Needle, Piece } from '../core/fuzzy'
 import type { CriterionKey } from '../core/query'
 import type { SettingSection } from '../core/settings/conversation'
@@ -14,7 +14,7 @@ export const PORT_NAME = 'linus-suche'
 export interface Settings {
   /** Strg+F über den Sammlungen öffnet Linus-Suche */
   takeCtrlF: boolean
-  /** Strg+Umschalt+Leertaste öffnet «Direkt suchen» auch, wenn Thunderbird die Taste selbst nutzt */
+  /** Strg+Umschalt+Leertaste öffnet «Direkt Suche» auch, wenn Thunderbird die Taste selbst nutzt */
   forceQuickKey: boolean
   /** Thunderbirds Suchfeld in der oberen Leiste ausblenden */
   hideSearchBar: boolean
@@ -22,14 +22,12 @@ export interface Settings {
   hideQuickFilter: boolean
   /** Thunderbirds Menüeinträge «Nachrichten suchen …» und «Adressen suchen …» ausblenden */
   hideSearchMenus: boolean
-  /** Die drei Teile von Linus-Suche in Thunderbirds oberer Leiste */
-  showQuickField: boolean
-  showQuickButton: boolean
-  showSearchButton: boolean
   /** Farbe der Fundstellen, `#rrggbb`; leer: Vorgabe */
   markColor: string
   /** Farbe ausgeschalteter Kriterien, `#rrggbb`; leer: Vorgabe */
   offColor: string
+  /** Farbe ausschliessender Kriterien, `#rrggbb`; leer: Vorgabe */
+  notColor: string
   /** Konten, die nicht eingelesen werden (Kennung des Kontos) */
   excludedAccounts: string[]
   /** Auch den Inhalt von Anhängen einlesen */
@@ -43,11 +41,9 @@ export const DEFAULT_SETTINGS: Settings = {
   hideSearchBar: false,
   hideQuickFilter: false,
   hideSearchMenus: false,
-  showQuickField: true,
-  showQuickButton: true,
-  showSearchButton: true,
   markColor: '',
   offColor: '',
+  notColor: '',
   excludedAccounts: [],
   readAttachments: true,
   isPaused: false,
@@ -57,7 +53,10 @@ export interface SearchParams {
   query: string
   /** Auch im Fliesstext unscharf suchen */
   fz: boolean
-  sort: Sort | null
+  /** Spalten, nach denen der Reihe nach sortiert wird; leer: die eigene Reihenfolge */
+  sort: Sort[]
+  /** Die Filterzeile der Tabelle: je Spalte ein Text */
+  filter?: ColumnFilter
   group: GroupKey
   /** Zugeklappte Gruppen */
   closed: string[]
@@ -82,6 +81,8 @@ export interface SearchResult {
   query: string
   /** Treffer; bei `fallback` die Treffer von ausserhalb des Suchraums */
   total: number
+  /** So viele davon lässt die Filterzeile der Tabelle; fehlt, wenn sie leer ist */
+  filtered?: number
   counts: Partial<Record<Art, number>>
   rowCount: number
   rows: RowData[]
@@ -125,6 +126,8 @@ export interface AccountStatus {
   since: number
   /** Einträge, die sich nicht lesen liessen */
   failed: number
+  /** Namen der Ordner, deren Liste Thunderbird nicht lieferte */
+  failedFolders: string[]
 }
 
 export interface Status {
@@ -138,6 +141,8 @@ export interface Status {
   filesMissing: number
   /** Mails und Anhänge, die sich nicht lesen liessen */
   failed: number
+  /** Ordner, deren Liste Thunderbird nicht lieferte */
+  failedFolders: number
   version: number
 }
 

@@ -72,6 +72,8 @@ export class Indexer {
   private readonly accountOf = new Map<string, string>()
   private readonly inFlight = new Map<string, Promise<void>>()
   private readonly failed = new Set<string>()
+  /** Ordner, deren Liste nicht kam: Kennung → Name */
+  private readonly failedFolders = new Map<string, string>()
   private firms: { byAddress: Map<string, string>; own: Set<string> } = {
     byAddress: new Map(),
     own: new Set(),
@@ -227,11 +229,7 @@ export class Indexer {
     for (const id of ids) {
       const place = this.places.get(id)
       if (!place) continue
-      try {
-        await this.syncFolder(place)
-      } catch (error) {
-        console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
-      }
+      await this.readFolder(place)
       touched.add(this.accountOf.get(id) ?? '')
     }
     for (const accountId of touched) {
@@ -292,9 +290,12 @@ export class Indexer {
       const name = parent ? `${parent}/${folder.name ?? ''}` : (folder.name ?? folder.path)
       const use = folder.specialUse ?? (folder.type ? [folder.type] : [])
       const isJunk = isJunkAbove || use.some((each) => JUNK.has(each))
-      this.places.set(folderId, { folderId, account: account.name, folder: name, isJunk })
-      this.accountOf.set(folderId, account.id)
-      out.add(folderId)
+      // Gespeicherte Suchen zeigen nur Mails anderer Ordner: Die stehen dort schon
+      if (!folder.isVirtual) {
+        this.places.set(folderId, { folderId, account: account.name, folder: name, isJunk })
+        this.accountOf.set(folderId, account.id)
+        out.add(folderId)
+      }
       if (folder.subFolders?.length) this.walk(account, folder.subFolders, name, isJunk, out)
     }
   }
@@ -314,6 +315,7 @@ export class Indexer {
           current: '',
           since: 0,
           failed: 0,
+          failedFolders: [],
         },
         texts: [],
         files: [],
@@ -341,12 +343,7 @@ export class Indexer {
     for (const place of folders) {
       queue.status.current = place.folder
       queue.status.since = Date.now()
-      try {
-        await this.syncFolder(place)
-      } catch (error) {
-        console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
-        this.log.add(account.name, 'fehler', `Ordner ${place.folder}: ${reasonOf(error)}`)
-      }
+      await this.readFolder(place)
       queue.status.done += 1
       this.notify()
     }
@@ -360,18 +357,39 @@ export class Indexer {
     this.work(queue)
   }
 
+  /** Liest einen Ordner und merkt, wenn seine Liste nicht kam */
+  private async readFolder(place: MailPlace): Promise<boolean> {
+    try {
+      await this.syncFolder(place)
+      this.failedFolders.delete(place.folderId)
+      return true
+    } catch (error) {
+      console.error('[Linus-Suche] Ordner nicht gelesen', place.folder, error)
+      this.failedFolders.set(place.folderId, place.folder)
+      this.log.add(place.account, 'fehler', `Ordner ${place.folder}: ${reasonOf(error)}`)
+      return false
+    }
+  }
+
+  private failedFoldersOf(accountId: string): string[] {
+    const names: string[] = []
+    for (const [folderId, name] of this.failedFolders) {
+      if (this.accountOf.get(folderId) === accountId) names.push(name)
+    }
+    return names
+  }
+
+  // Ob eine Mail Anhänge hat, zeigt sich beim Lesen ihres Textes. Thunderbirds Abfrage nach
+  // Anhängen liest dafür jede Mail des Ordners ganz: In grossen Ordnern kam die Antwort nie.
   private async syncFolder(place: MailPlace): Promise<void> {
     const { tb } = this
-    const withFiles = new Set<number>()
-    const list = (info: Parameters<Tb['messages']['query']>[0]) =>
-      withTimeout(tb.messages.query(info), READ_TIMEOUT_MS)
-    await this.each(
-      await list({ folderId: place.folderId, attachment: true, messagesPerPage: PAGE }),
-      (header) => void withFiles.add(header.id),
-    )
     const seen = new Set<string>()
-    await this.each(await list({ folderId: place.folderId, messagesPerPage: PAGE }), (header) => {
-      const doc = this.headDoc(header, place, withFiles.has(header.id))
+    const list = await withTimeout(
+      tb.messages.query({ folderId: place.folderId, messagesPerPage: PAGE }),
+      READ_TIMEOUT_MS,
+    )
+    await this.each(list, (header) => {
+      const doc = this.headDoc(header, place, false)
       seen.add(doc.key)
       this.mergeHead(doc, header.id)
     })
@@ -591,8 +609,23 @@ export class Indexer {
   }
 
   /** Liest erneut, was beim letzten Mal nicht zu lesen war */
-  retryFailed(): void {
+  async retryFailed(): Promise<void> {
     this.failed.clear()
+    for (const folderId of [...this.failedFolders.keys()]) {
+      const place = this.places.get(folderId)
+      const queue = this.queues.get(this.accountOf.get(folderId) ?? '')
+      if (!place || !queue) {
+        this.failedFolders.delete(folderId)
+        continue
+      }
+      // Das Schlusswort dieses Kontos fällt neu aus
+      if (queue.status.phase === 'fertig') queue.status.phase = 'liste'
+      queue.status.current = place.folder
+      queue.status.since = Date.now()
+      this.notify()
+      await this.readFolder(place)
+      queue.status.current = ''
+    }
     for (const [accountId, queue] of this.queues) {
       if (queue.retry) clearTimeout(queue.retry)
       queue.retry = null
@@ -671,10 +704,15 @@ export class Indexer {
     }
     if (status.phase !== 'fertig') {
       const failed = this.failedOf(status.id)
+      const folders = this.failedFoldersOf(status.id)
+      const gaps = [
+        ...(failed ? [`nicht lesbar: ${failed}`] : []),
+        ...(folders.length ? [`nicht gelesen: Ordner ${folders.join(', ')}`] : []),
+      ]
       this.log.add(
         status.name,
-        failed ? 'fehler' : 'info',
-        failed ? `Fertig; nicht lesbar: ${failed}` : 'Fertig: alles gelesen',
+        gaps.length ? 'fehler' : 'info',
+        gaps.length ? `Fertig; ${gaps.join('; ')}` : 'Fertig: alles gelesen',
       )
     }
     status.phase = 'fertig'
@@ -945,10 +983,12 @@ export class Indexer {
       accounts: [...this.queues.values()].map((queue) => ({
         ...queue.status,
         failed: this.failedOf(queue.status.id),
+        failedFolders: this.failedFoldersOf(queue.status.id),
       })),
       textMissing,
       filesMissing,
       failed,
+      failedFolders: this.failedFolders.size,
       version: this.index.version,
     }
   }

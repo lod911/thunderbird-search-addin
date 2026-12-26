@@ -1,5 +1,6 @@
 // Was über oder unter der Suche liegt: Rechtsklick-Menü, Statusleiste und Meldung.
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { exclude } from '../core/query'
 import type { Doc } from '../core/types'
 import type { Settings, Status } from '../shared/protocol'
 import { formatCount, Icon } from '../ui/parts'
@@ -29,6 +30,19 @@ export function ContextMenu({ doc, x, y, query, onRefine, onAct, onClose }: Menu
     })
     ref.current?.querySelector('button')?.focus()
   }, [x, y])
+  // Mit gedrückter Strg-Taste schliessen die Einträge aus, statt zu verfeinern
+  const [isNot, setNot] = useState(false)
+  useEffect(() => {
+    const watch = (event: KeyboardEvent | MouseEvent) => setNot(event.ctrlKey || event.metaKey)
+    window.addEventListener('keydown', watch, true)
+    window.addEventListener('keyup', watch, true)
+    window.addEventListener('mousemove', watch, true)
+    return () => {
+      window.removeEventListener('keydown', watch, true)
+      window.removeEventListener('keyup', watch, true)
+      window.removeEventListener('mousemove', watch, true)
+    }
+  }, [])
   const onKeyDown = (event: KeyboardEvent) => {
     const buttons = [...(ref.current?.querySelectorAll('button') ?? [])]
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -53,7 +67,7 @@ export function ContextMenu({ doc, x, y, query, onRefine, onAct, onClose }: Menu
         }}
       />
       <div
-        class="menu"
+        class={`menu${isNot ? ' not' : ''}`}
         role="menu"
         ref={ref}
         style={{ left: `${at.left}px`, top: `${at.top}px` }}
@@ -74,19 +88,25 @@ export function ContextMenu({ doc, x, y, query, onRefine, onAct, onClose }: Menu
             <Icon name={action.icon} /> {action.label}
           </button>
         ))}
-        {list.length ? <div class="cap">Verfeinern mit</div> : null}
+        {list.length ? (
+          <div class="cap">
+            {isNot ? 'Ausschliessen' : 'Verfeinern mit'}
+            {isNot ? null : <span class="hint">Strg: ausschliessen</span>}
+          </div>
+        ) : null}
         {list.map((each) => (
           <button
             type="button"
             role="menuitem"
             class="flat"
             key={each.piece}
-            title={`${each.piece} zur Suche hinzufügen`}
-            onClick={() => {
+            title={`${isNot ? exclude(each.piece) : each.piece} zur Suche hinzufügen\nMit Strg: ausschliessen`}
+            onClick={(event) => {
               onClose()
-              onRefine(each.piece)
+              onRefine(isNot || event.ctrlKey || event.metaKey ? exclude(each.piece) : each.piece)
             }}
           >
+            {isNot ? <b class="nw">nicht </b> : null}
             <span class="dim">{each.group}:</span> <span class="cut">{each.value}</span>
           </button>
         ))}
@@ -161,6 +181,16 @@ export function StatusBar({ status, settings, toast, onPause, onDetail }: BarPro
             onClick={onDetail}
           >
             {formatCount(status.failed)} nicht lesbar
+          </button>
+        ) : null}
+        {status?.failedFolders ? (
+          <button
+            type="button"
+            class="link warn"
+            title="Thunderbird lieferte die Liste dieser Ordner nicht. Ein Klick zeigt, welche."
+            onClick={onDetail}
+          >
+            {formatCount(status.failedFolders)} Ordner nicht gelesen
           </button>
         ) : null}
       </span>

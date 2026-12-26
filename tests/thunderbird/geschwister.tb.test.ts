@@ -31,6 +31,25 @@ const otherAddonTab = () =>
     return isOther ? tab : null
   })
 
+/**
+ * Strg+F im Tab eines Geschwisters: Die Direkt Suche geht auf, der Bereich ist vorbelegt und
+ * findet nur, was dorthin gehört.
+ */
+const quickHere = async (label: string, word: string, found: string) => {
+  await client.keys(['f'], [KEY.control])
+  await client.waitFor('Direkt Suche', () => client.isQuickOpen())
+  expect(await client.quickTitle()).toBe(`Direkt Suche in ${label}`)
+  await client.inQuick(async () => {
+    await client.waitFor('Eingabe', async () => (await client.count('input')) > 0)
+    expect((await client.texts('.scope')).join(' ')).toContain(label)
+    await client.fill('input', word)
+    await client.waitForText('.found .it', found)
+    expect(await client.count('.found .it')).toBe(1)
+  })
+  await client.closeQuick()
+  await client.waitFor('Direkt Suche zu', async () => !(await client.isQuickOpen()))
+}
+
 describe.skipIf(!hasSiblings)('Mit Linus-Kalender und Linus-Mail', () => {
   beforeAll(async () => {
     thunderbird = await startThunderbird({ extraAddons: [CALENDAR, MAIL] })
@@ -66,7 +85,7 @@ describe.skipIf(!hasSiblings)('Mit Linus-Kalender und Linus-Mail', () => {
     await client.click('.searchbar button.cmd')
     await client.waitForText('.dialog.commands .it', 'Linus-Kalender')
     const lines = await client.texts('.dialog.commands .it')
-    expect(lines.some((line) => line.includes('Direkt suchen'))).toBe(true)
+    expect(lines.some((line) => line.includes('Direkt Suche'))).toBe(true)
     expect(lines.filter((line) => line.includes('Linus-Kalender')).length).toBeGreaterThan(3)
     expect(lines.some((line) => /Linus-(Mail|Editor)/.test(line))).toBe(true)
     await client.screenshot('72-befehle-echte-geschwister.png')
@@ -84,6 +103,7 @@ describe.skipIf(!hasSiblings)('Mit Linus-Kalender und Linus-Mail', () => {
     const tab = await otherAddonTab()
     expect(tab.title).toMatch(/Kalender/)
     await client.screenshot('73-termin-in-linus-kalender.png')
+    await quickHere('Linus-Kalender', 'abflug', 'Abflug Tirana')
     await backToSearch()
   })
 
@@ -96,5 +116,12 @@ describe.skipIf(!hasSiblings)('Mit Linus-Kalender und Linus-Mail', () => {
     const tab = await otherAddonTab()
     expect(tab.title).toMatch(/Aufgaben/)
     await client.screenshot('74-aufgabe-in-linus-aufgaben.png')
+  })
+
+  it('Strg+F in Linus-Aufgaben öffnet die Direkt Suche, mit den Aufgaben als Bereich', async () => {
+    // Der Tab von Linus-Aufgaben ist noch vorn
+    await quickHere('Linus-Aufgaben', 'pass', 'Pass verlängern')
+    // Es ist kein Such-Tab dazugekommen und Thunderbirds «Seite durchsuchen» blieb zu
+    expect((await client.currentTab()).title).toMatch(/Aufgaben/)
   })
 })

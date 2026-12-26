@@ -5,7 +5,10 @@ import {
   append,
   criterionOf,
   dateTest,
+  exclude,
+  negate,
   parse,
+  partsOf,
   switchOff,
   toggle,
   without,
@@ -273,6 +276,143 @@ describe('Kriterien ausschalten, ohne sie zu löschen', () => {
   })
 })
 
+describe('«nicht» und «not» schliessen aus', () => {
+  it('das Wort vor einem Kriterium oder Suchwort kehrt es um', () => {
+    expect(parse('nicht von:mira albanien')).toMatchObject([
+      { kind: 'krit', key: 'von', value: 'mira', nicht: true, start: 0, end: 14 },
+      { kind: 'wort', value: 'albanien', nicht: false },
+    ])
+    expect(parse('offerte NOT rechnung Nicht "foo bar"')).toMatchObject([
+      { kind: 'wort', value: 'offerte', nicht: false },
+      { kind: 'wort', value: 'rechnung', nicht: true, start: 8, end: 20 },
+      { kind: 'wort', value: 'foo bar', genau: true, nicht: true },
+    ])
+    expect(parse('nicht datum:letzte woche x')).toMatchObject([
+      { kind: 'krit', key: 'datum', value: 'letzte woche', nicht: true },
+      { kind: 'wort', value: 'x' },
+    ])
+  })
+
+  it('in Anführungszeichen ist «nicht» ein Suchwort; am Ende der Eingabe wartet es auf sein Stück', () => {
+    expect(parse('"nicht" x')).toMatchObject([
+      { kind: 'wort', value: 'nicht', genau: true, nicht: false },
+      { kind: 'wort', value: 'x' },
+    ])
+    expect(parse('x nicht')).toMatchObject([{ kind: 'wort', value: 'x' }])
+    expect(parse('x nicht')).toHaveLength(1)
+    expect(parse('not ')).toEqual([])
+    expect(parse('nichts notiz')).toMatchObject([{ value: 'nichts' }, { value: 'notiz' }])
+  })
+
+  it('negate kehrt ein Stück um und wieder zurück, auch ein ausgeschaltetes', () => {
+    const query = 'albanien von:mira'
+    const token = parse(query)[1]
+    const not = token ? negate(query, token) : ''
+    expect(not).toBe('albanien nicht von:mira')
+    const again = parse(not)[1]
+    expect(again && negate(not, again)).toBe(query)
+
+    expect(parse('#nicht von:mira x')).toMatchObject([
+      { kind: 'aus', key: 'von', value: 'mira', nicht: true, start: 0, end: 15 },
+      { kind: 'wort', value: 'x' },
+    ])
+    const [off] = parse('#von:mira')
+    expect(off && negate('#von:mira', off)).toBe('#nicht von:mira')
+    const [notOff] = parse('#nicht von:mira')
+    expect(notOff && negate('#nicht von:mira', notOff)).toBe('#von:mira')
+    const [on] = parse('not von:mira')
+    expect(on && switchOff('not von:mira', on)).toBe('#not von:mira')
+  })
+
+  it('exclude schreibt ein Kriterium als ausschliessend', () => {
+    expect(exclude('von:mira')).toBe('nicht von:mira')
+  })
+
+  it('ein ausschliessendes Kriterium nimmt seine Treffer weg', () => {
+    const index = sample()
+    expect(keys(index, 'art:mail')).toContain('m2')
+    expect(keys(index, 'art:mail nicht von:wyss')).not.toContain('m2')
+    expect(keys(index, 'art:mail nicht von:wyss').length).toBe(keys(index, 'art:mail').length - 1)
+    expect(keys(index, 'not art:mail,anhang')).toEqual(
+      keys(index, '').filter((key) => !key.startsWith('m') && !key.startsWith('a')),
+    )
+  })
+
+  it('wer das Feld nicht kennt, bleibt bei einem ausschliessenden Kriterium stehen', () => {
+    const index = sample()
+    const hits = index.search('nicht von:wyss', { fz: false, now: NOW })
+    expect(hits.hits.map((entry) => entry.doc.key)).toContain('c1')
+    expect(hits.hits.map((entry) => entry.doc.key)).toContain('g1')
+    expect(hits.dropped.size).toBe(0)
+  })
+
+  it('ein ausschliessendes Suchwort nimmt weg, was es in Feldern oder Text enthält', () => {
+    const index = sample()
+    const all = keys(index, 'reise')
+    const without = keys(index, 'reise nicht albanien')
+    expect(all.length).toBeGreaterThan(without.length)
+    expect(without.length).toBeGreaterThan(0)
+    const hits = index.search('reise nicht albanien', { fz: false, now: NOW })
+    for (const entry of hits.hits) expect(entry.fKurz).not.toContain('albanien')
+    // Markiert wird nur, was gesucht ist
+    expect(hits.words.map((word) => word.v)).toEqual(['reise'])
+  })
+
+  it('meldet auch bei einem ausschliessenden Kriterium, was nicht zu verstehen ist', () => {
+    const index = sample()
+    const hits = index.search('nicht art:quatsch', { fz: false, now: NOW })
+    expect(hits.invalid).toEqual([{ key: 'art', roh: 'quatsch' }])
+    expect(hits.hits.length).toBe(keys(index, '').length)
+  })
+
+  it('sucht nach dem Umkehren neu statt unter den alten Kandidaten', () => {
+    const index = sample()
+    const first = index.search('reise nicht albanien', { fz: false, now: NOW })
+    const second = index.search('reise nicht alban', { fz: false, now: NOW }, first)
+    expect(second.hits.map((entry) => entry.doc.key).sort()).toEqual(
+      keys(index, 'reise nicht alban'),
+    )
+  })
+})
+
+describe('Alle Stücke der Eingabe gelten zusammen', () => {
+  it('zwei Kriterien desselben Felds müssen beide zutreffen; Aufgezähltes in einem Stück gilt wahlweise', () => {
+    const index = sample()
+    expect(keys(index, 'art:mail ordner:reisen ordner:gesendet')).toEqual([])
+    expect(keys(index, 'art:mail ordner:reisen,gesendet')).toEqual(['m2', 'm3'])
+  })
+
+  it('zählt in einer Aufzählung auch Werte mit Leerzeichen, in Anführungszeichen', () => {
+    const [token] = parse('konto:"Lokale Ordner",Firma x')
+    expect(token).toMatchObject({ kind: 'krit', key: 'konto', start: 0, end: 27 })
+    expect(token && token.kind === 'krit' ? partsOf(token) : []).toEqual([
+      { value: 'Lokale Ordner', genau: true },
+      { value: 'Firma', genau: false },
+    ])
+    const [single] = parse('konto:"Lokale Ordner" x')
+    expect(single).toMatchObject({ value: 'Lokale Ordner', genau: true, end: 21 })
+  })
+
+  it('der Schalter links nimmt einen weiteren Wert in dasselbe Stück auf', () => {
+    expect(toggle('art:mail x', 'art', 'termin')).toBe('art:mail,termin x')
+    expect(toggle('konto:Firma', 'konto', 'Lokale Ordner')).toBe('konto:Firma,"Lokale Ordner"')
+    expect(toggle('konto:"Lokale Ordner" x', 'konto', 'Firma')).toBe(
+      'konto:"Lokale Ordner",Firma x',
+    )
+    expect(toggle('konto:"Lokale Ordner",Firma x', 'konto', 'Lokale Ordner')).toBe('konto:Firma x')
+    expect(toggle('konto:"Lokale Ordner",Firma x', 'konto', 'Firma')).toBe(
+      'konto:"Lokale Ordner" x',
+    )
+    // Ein Datum lässt sich nicht aufzählen
+    expect(toggle('datum:2025', 'datum', '2026')).toBe('datum:2025 datum:2026 ')
+  })
+
+  it('der Schalter links macht aus einem ausschliessenden Kriterium wieder ein gewöhnliches', () => {
+    expect(toggle('nicht art:mail x', 'art', 'mail')).toBe('art:mail x')
+    expect(toggle('nicht art:mail x', 'art', 'termin')).toBe('nicht art:mail x art:termin ')
+  })
+})
+
 describe('Datum', () => {
   const hit = (value: string, ms: number) => dateTest(value, NOW)?.(ms, ms) ?? null
 
@@ -445,12 +585,12 @@ describe('Suchen', () => {
     expect(keys(index, 'kundigungsfrist')).toEqual(['m5'])
   })
 
-  it('wendet Kriterien je Feld an, mehrere Werte wahlweise', () => {
+  it('wendet Kriterien je Feld an, Aufgezähltes wahlweise', () => {
     const index = sample()
     expect(keys(index, 'von:wyss')).toEqual(['a1', 'm2'])
     expect(keys(index, 'an:wyss')).toEqual(['m3', 't1'])
     expect(keys(index, 'anhang:ja')).toEqual(['a1', 'm2'])
-    expect(keys(index, 'art:mail ordner:reisen ordner:gesendet')).toEqual(['m2', 'm3'])
+    expect(keys(index, 'art:mail ordner:reisen,gesendet')).toEqual(['m2', 'm3'])
     expect(keys(index, 'firma:reisewerk art:mail')).toEqual(['m2', 'm3'])
     expect(keys(index, 'status:offen')).toEqual(['g1'])
     expect(keys(index, 'datum:2027')).toEqual(['g1', 't1'])
@@ -505,6 +645,59 @@ describe('Suchen', () => {
       'm1',
       'm5',
     ])
+  })
+
+  it('sortiert nach mehreren Spalten der Reihe nach', () => {
+    const index = sample()
+    const keys = (sort: Parameters<typeof arrange>[2]) =>
+      arrange(index.search('art:mail', { fz: false, now: NOW }), index, sort, '', new Set()).map(
+        (row) => (row.kind === 'entry' ? row.entry.doc.key : ''),
+      )
+    expect(
+      keys([
+        { key: 'konto', dir: 1 },
+        { key: 'datum', dir: 1 },
+      ]),
+    ).toEqual(['m5', 'm1', 'm3', 'm2'])
+    expect(
+      keys([
+        { key: 'konto', dir: 1 },
+        { key: 'datum', dir: -1 },
+      ]),
+    ).toEqual(['m5', 'm2', 'm3', 'm1'])
+    // Eine leere Liste ist die eigene Reihenfolge
+    expect(keys([])).toEqual(keys(null))
+  })
+
+  it('filtert die Treffer je Spalte', () => {
+    const index = sample()
+    const keys = (
+      filter: Parameters<typeof arrange>[5],
+      group: Parameters<typeof arrange>[3] = '',
+    ) =>
+      arrange(
+        index.search('art:mail', { fz: false, now: NOW }),
+        index,
+        [{ key: 'datum', dir: 1 }],
+        group,
+        new Set(),
+        filter,
+      ).map((row) =>
+        row.kind === 'entry' ? row.entry.doc.key : `${row.kind} ${'count' in row ? row.count : ''}`,
+      )
+    expect(keys({ ordner: 'reis' })).toEqual(['m2'])
+    expect(keys({ wer: 'ben' })).toEqual(['m3'])
+    expect(keys({ datum: '2026' })).toEqual(['m3', 'm2'])
+    expect(keys({ datum: '14.03.' })).toEqual(['m1'])
+    expect(keys({ konto: 'altes' })).toEqual(['m5'])
+    // Gross und klein, mit und ohne Umlaut; mehrere Wörter müssen alle vorkommen
+    expect(keys({ titel: 'KUCHE' })).toEqual(['m5'])
+    expect(keys({ titel: 'albanien re:' })).toEqual(['m2'])
+    // Mehrere Spalten gelten zusammen; ein leeres Feld filtert nicht
+    expect(keys({ titel: 'reise', ordner: 'gesendet', wer: ' ' })).toEqual(['m3'])
+    expect(keys({ ordner: 'gibtsnicht' })).toEqual([])
+    // Auch die Gruppen zählen nur, was der Filter lässt
+    expect(keys({ titel: 'reise' }, 'ordner')).toEqual(['group 1', 'm3', 'group 1', 'm2'])
   })
 
   it('zeigt bei null Treffern im Suchraum die Treffer von ausserhalb', () => {
@@ -672,6 +865,27 @@ describe('Vorschlagsmenü', () => {
     it('bietet in einem Kriterium weiterhin dessen Werte an', () => {
       expect(all('konto:').map((each) => each.text)).toEqual(['konto:"Altes Konto"', 'konto:Büro'])
     })
+  })
+
+  it('lässt «nicht» vor dem Stück stehen, wenn ein Vorschlag es ersetzt', () => {
+    const [key] = suggest('nicht vo', 8, vocab, [])
+    expect(key && applySuggestion('nicht vo', key).query).toBe('nicht von:')
+    const [value] = suggest('x nicht konto:', 14, vocab, [])
+    expect(value && applySuggestion('x nicht konto:', value).query).toBe(
+      'x nicht konto:"Altes Konto" ',
+    )
+    const [off] = suggest('#nicht konto:bü', 15, vocab, [])
+    expect(off && applySuggestion('#nicht konto:bü', off).query).toBe('#nicht konto:Büro ')
+  })
+
+  it('nennt auf Verlangen und beim Tippen auch «nicht»', () => {
+    const all = suggest('offerte ', 8, vocab, [], true)
+    const not = all.find((each) => each.text === 'nicht')
+    expect(not).toMatchObject({ group: 'Verknüpfen', insert: 'nicht ' })
+    expect(not && applySuggestion('offerte ', not).query).toBe('offerte nicht ')
+    expect(suggest('', 0, vocab, []).some((each) => each.text === 'nicht')).toBe(true)
+    expect(suggest('ni', 2, vocab, []).map((each) => each.text)).toContain('nicht')
+    expect(suggest('no', 2, vocab, []).map((each) => each.text)).toContain('nicht')
   })
 
   it('setzt den Vorschlag an die Stelle des getippten Stücks', () => {

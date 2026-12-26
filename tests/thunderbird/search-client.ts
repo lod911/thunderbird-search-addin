@@ -412,23 +412,76 @@ export class SearchClient {
     await this.waitFor('Fenster zu', async () => (await this.composeWindows()).length === 0)
   }
 
-  /** Klickt einen der drei Teile von Linus-Suche in Thunderbirds oberer Leiste */
-  clickToolbarButton(which: 'quick' | 'search' | 'field' = 'quick'): Promise<boolean> {
+  /** Klickt einen Knopf von Linus-Suche in Thunderbirds oberer Leiste */
+  clickToolbarButton(which: 'quick' | 'search' = 'quick'): Promise<boolean> {
     return this.chrome(
-      `const button = mainWindow().document.getElementById('linus-suche-' + arguments[0]);
+      `const button = [...mainWindow().document.querySelectorAll(
+        '#unifiedToolbarContent li:not([hidden]) button[data-linus-suche="' + arguments[0] + '"]')][0];
       button?.click();
       return Boolean(button);`,
       [which],
     )
   }
 
-  /** Die sichtbaren Teile von Linus-Suche in Thunderbirds oberer Leiste, von links nach rechts */
+  /** Die sichtbaren Knöpfe von Linus-Suche in Thunderbirds oberer Leiste, von links nach rechts */
   toolbarParts(): Promise<string[]> {
     return this.chrome(`
-      const bar = mainWindow().document.getElementById('linus-suche-bar');
-      return bar ? [...bar.querySelectorAll('button')]
-        .filter((part) => mainWindow().getComputedStyle(part).display !== 'none')
-        .map((part) => part.id.replace('linus-suche-', '')) : [];`)
+      return [...mainWindow().document.querySelectorAll(
+        '#unifiedToolbarContent li:not([hidden]) button[data-linus-suche]')]
+        .filter((button) => button.getBoundingClientRect().width > 0)
+        .map((button) => button.dataset.linusSuche);`)
+  }
+
+  /** Beschriftungen der Knöpfe von Linus-Suche in der oberen Leiste */
+  toolbarLabels(): Promise<string[]> {
+    return this.chrome(`
+      return [...mainWindow().document.querySelectorAll(
+        '#unifiedToolbarContent li:not([hidden]) button[data-linus-suche]')]
+        .map((button) => button.querySelector('.button-label')?.textContent ?? '');`)
+  }
+
+  /** Elemente der Leiste, die Thunderbird in einem Bereich zur Wahl stellt («Anpassen …») */
+  toolbarChoices(space: string): Promise<string[]> {
+    return this.chrome(
+      `const { getAvailableItemIdsForSpace } = ChromeUtils.importESModule(
+        'resource:///modules/CustomizableItems.sys.mjs');
+      return getAvailableItemIdsForSpace(arguments[0], true);`,
+      [space],
+    )
+  }
+
+  /** Setzt, was die Leiste in einem Bereich zeigt, wie «Anpassen …» es speichert */
+  setToolbarItems(space: string, items: string[] | null): Promise<void> {
+    return this.chrome(
+      `const { getState, storeState } = ChromeUtils.importESModule(
+        'resource:///modules/CustomizationState.mjs');
+      const state = getState();
+      if (arguments[1]) state[arguments[0]] = arguments[1];
+      else delete state[arguments[0]];
+      storeState(state);`,
+      [space, items],
+    )
+  }
+
+  /**
+   * Öffnet «Anpassen …» und liest, wie die Elemente von Linus-Suche dort heissen: in der Leiste
+   * des Bereichs und unter den wählbaren Elementen.
+   */
+  customizeLabels(): Promise<{ placed: string[]; hasButtons: boolean }> {
+    return this.chrome(`
+      const doc = mainWindow().document;
+      doc.querySelector('unified-toolbar').showCustomization();
+      return new Promise((done) => mainWindow().setTimeout(() => {
+        const panes = [...doc.querySelectorAll('unified-toolbar-customization-pane')];
+        const items = panes.flatMap((pane) =>
+          [...(pane.shadowRoot?.querySelectorAll('li[item-id*="search-addin@lod911"]') ?? [])]);
+        const out = {
+          placed: [...new Set(items.map((item) => item.querySelector('.preview-label')?.textContent ?? ''))],
+          hasButtons: items.length > 0 && items.every((item) => item.querySelector('.live-content button')),
+        };
+        doc.querySelector('unified-toolbar-customization').toggle(false);
+        done(out);
+      }, 800));`)
   }
 
   /** Ob ein Teil von Thunderbird zu sehen wäre: im Hauptfenster oder in der Ansicht mit Ordnern */
@@ -470,7 +523,7 @@ export class SearchClient {
         ? pane.gFolder.name + ': ' + header.mime2DecodedSubject : null;`)
   }
 
-  /** Titel des Fensters «Direkt suchen» */
+  /** Titel des Fensters «Direkt Suche» */
   quickTitle(): Promise<string> {
     // Thunderbird hängt seinen eigenen Namen an
     return this.chrome(

@@ -12,6 +12,8 @@ export interface FakeMail {
 export interface FakeFolder {
   name: string
   mails: FakeMail[]
+  /** Ein gespeicherter Suchordner: zeigt Mails anderer Ordner */
+  isVirtual?: boolean
 }
 
 export interface FakeAccount {
@@ -30,6 +32,8 @@ export function fakeTb(accounts: FakeAccount[]) {
   const silent = new Set<string>()
   /** Namen von Ordnern, deren Liste nie kommt */
   const silentFolders = new Set<string>()
+  /** Namen der Ordner, deren Liste verlangt wurde, in der Reihenfolge der Fragen */
+  const asked: string[] = []
   const state = { isDown: false, fullCalls: 0 }
   let nextId = 1
 
@@ -41,6 +45,7 @@ export function fakeTb(accounts: FakeAccount[]) {
         accountId: account.id,
         path: `/${folder.name}`,
         name: folder.name,
+        ...(folder.isVirtual ? { isVirtual: true } : {}),
       }
       byFolder.set(
         id,
@@ -84,8 +89,11 @@ export function fakeTb(accounts: FakeAccount[]) {
   }): Promise<TbList> => {
     const list = byFolder.get(info.folderId ?? '') ?? []
     const name = list[0]?.folder?.name ?? ''
+    if (info.folderId && !info.headerMessageId) asked.push(name)
     if (!info.headerMessageId && silentFolders.has(name)) return never()
-    if (info.attachment) return { id: null, messages: [] }
+    // Wie im echten Thunderbird: Die Frage nach Anhängen liest jede Mail ganz und dauert in
+    // grossen Ordnern länger als jede Zeitgrenze
+    if (info.attachment !== undefined) return never()
     const messages = info.headerMessageId
       ? list.filter((header) => header.headerMessageId === info.headerMessageId)
       : list
@@ -129,7 +137,7 @@ export function fakeTb(accounts: FakeAccount[]) {
     searchTools: { listItems: async () => [], onCalendarChanged: event() },
   } as unknown as Tb
 
-  return { tb, silent, silentFolders, state }
+  return { tb, silent, silentFolders, asked, state }
 }
 
 /** Ein Speicher, der nichts behält: Der Einleser beginnt leer */

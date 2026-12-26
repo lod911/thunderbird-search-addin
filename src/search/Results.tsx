@@ -1,9 +1,28 @@
-// Die Trefferliste: nur die sichtbaren Zeilen stehen im Dokument, der Rest wird beim Rollen
-// nachgeladen. Jede Zeile sagt, wo die Fundstelle steht.
-import type { RefObject } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
-import { ALL_CLOSED, GROUPS, type GroupKey, type Sort, type SortKey } from '../core/engine'
+// Die Trefferliste als Tabelle wie in Linus-Aufgaben: Kopf mit Sortieren, Spaltenmenü und Griff
+// für die Breite, darunter die Filterzeile; Spalten lassen sich am Kopf umstellen. Nur die
+// sichtbaren Zeilen stehen im Dokument, der Rest wird beim Rollen nachgeladen. Jede Zeile sagt,
+// wo die Fundstelle steht.
+import type { JSX, RefObject } from 'preact'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import {
+  ALL_CLOSED,
+  type ColumnFilter,
+  GROUPS,
+  type GroupKey,
+  type Sort,
+  type SortKey,
+} from '../core/engine'
 import type { Needle } from '../core/fuzzy'
+import {
+  type ColumnBox,
+  type ColumnId,
+  type DropPlace,
+  dropPlace,
+  moveBeside,
+  sortBy,
+  stepColumn,
+  toggleSort,
+} from '../core/table'
 import type { Doc } from '../core/types'
 import type { RowData, SearchResult } from '../shared/protocol'
 import {
@@ -17,7 +36,8 @@ import {
   Marked,
   Pieces,
 } from '../ui/parts'
-import { COLUMNS, type ColumnKey, type Prefs } from './state'
+import { COLUMNS, type ColumnKey, columnInfo, DEFAULT_PREFS, type Prefs } from './state'
+import { type MenuGroup, TableMenu } from './TableMenu'
 
 export const ROW_TALL = 52
 export const ROW_FLAT = 34
@@ -34,6 +54,9 @@ const MIN_WIDTH = 60
 /** So viel Platz braucht der Betreff; fehlt er, weichen Spalten in die Detailzeile */
 const MIN_TITLE = 260
 const GIVE_WAY: readonly ColumnKey[] = ['size', 'konto', 'ordner']
+/** Erst nach so vielen Pixeln wird aus dem Drücken auf den Kopf ein Ziehen */
+const MOVE_START = 5
+const NUMBERS: readonly ColumnId[] = ['datum', 'size']
 
 /** Die Spalten, die bei dieser Breite Platz haben */
 export function fitting(prefs: Prefs, width: number): ColumnKey[] {
@@ -51,11 +74,15 @@ interface Props {
   result: SearchResult
   rows: readonly (RowData | undefined)[]
   prefs: Prefs
-  sort: Sort | null
+  /** Spalten, nach denen der Reihe nach sortiert ist; leer: die eigene Reihenfolge */
+  sort: readonly Sort[]
+  /** Was in der Filterzeile steht */
+  filter: ColumnFilter
   selected: string | null
   listRef: RefObject<HTMLDivElement | null>
   onPrefs: (prefs: Prefs) => void
-  onSort: (sort: Sort | null) => void
+  onSort: (sort: Sort[]) => void
+  onFilter: (filter: ColumnFilter) => void
   onNeed: (from: number, to: number) => void
   onSelect: (index: number) => void
   onOpen: (index: number) => void
@@ -64,6 +91,8 @@ interface Props {
   onGroup: (name: string) => void
   /** Alle Gruppen zu- oder aufklappen */
   onClosed: (closed: string[]) => void
+  /** Der Dialog «Spalten» soll aufgehen */
+  onColumns: () => void
 }
 
 const needlesOf = (result: SearchResult, ...keys: string[]): Needle[] =>
@@ -123,25 +152,22 @@ function Entry({
   row: Extract<RowData, { kind: 'entry' }>
   result: SearchResult
   prefs: Prefs
-  columns: readonly ColumnKey[]
+  /** Die sichtbaren Spalten von links nach rechts */
+  columns: readonly ColumnId[]
 }) {
   const { doc } = row
   const title = needlesOf(result, 'betreff', ...(doc.art === 'anhang' ? ['anhang'] : []))
-  const shown = (key: ColumnKey) => columns.includes(key)
   // Gewählte Spalten ohne Platz stehen als Herkunft in der Detailzeile
   const origin = (['konto', 'ordner'] as const)
-    .filter((key) => prefs.columns[key] && !shown(key))
+    .filter((key) => prefs.columns[key] && !columns.includes(key))
     .map((key) => (key === 'konto' ? (doc.konto ?? doc.kalender) : doc.ordner))
     .filter(Boolean)
     .join(' › ')
   const tags = doc.tags.filter((tag) => tag !== 'Stern' && tag !== 'Ungelesen')
   const isUnread = doc.tags.includes('Ungelesen')
-  return (
-    <>
-      <div class="c ic">
-        <ArtIcon doc={doc} />
-      </div>
-      <div class={`c ti${isUnread ? ' unread' : ''}`}>
+  const cells: Record<ColumnId, () => JSX.Element> = {
+    titel: () => (
+      <div class={`c ti${isUnread ? ' unread' : ''}`} data-col="titel" key="titel">
         <span class="cut">
           <Marked text={doc.titel || '(ohne Betreff)'} needles={title} />
         </span>
@@ -165,15 +191,39 @@ function Entry({
           </span>
         ) : null}
       </div>
-      {shown('wer') ? (
-        <div class="c cut">
-          <Marked text={doc.wer || doc.vonAdr} needles={needlesOf(result, 'von', 'firma')} />
-        </div>
-      ) : null}
-      {shown('datum') ? <div class="c cut num">{whenOf(doc)}</div> : null}
-      {shown('konto') ? <div class="c cut">{doc.konto ?? doc.kalender ?? ''}</div> : null}
-      {shown('ordner') ? <div class="c cut">{doc.ordner ?? ''}</div> : null}
-      {shown('size') ? <div class="c cut num">{formatSize(doc.size)}</div> : null}
+    ),
+    wer: () => (
+      <div class="c cut" data-col="wer" key="wer">
+        <Marked text={doc.wer || doc.vonAdr} needles={needlesOf(result, 'von', 'firma')} />
+      </div>
+    ),
+    datum: () => (
+      <div class="c cut num" data-col="datum" key="datum">
+        {whenOf(doc)}
+      </div>
+    ),
+    konto: () => (
+      <div class="c cut" data-col="konto" key="konto">
+        {doc.konto ?? doc.kalender ?? ''}
+      </div>
+    ),
+    ordner: () => (
+      <div class="c cut" data-col="ordner" key="ordner">
+        {doc.ordner ?? ''}
+      </div>
+    ),
+    size: () => (
+      <div class="c cut num" data-col="size" key="size">
+        {formatSize(doc.size)}
+      </div>
+    ),
+  }
+  return (
+    <>
+      <div class="c ic">
+        <ArtIcon doc={doc} />
+      </div>
+      {columns.map((id) => cells[id]())}
       {prefs.details ? (
         <div class="more cut">
           {origin ? <span class="dim">{origin} · </span> : null}
@@ -210,15 +260,48 @@ function Entry({
   )
 }
 
+interface OpenMenu {
+  id: ColumnId
+  x: number
+  y: number
+  origin: HTMLElement
+}
+
+interface ColumnMove {
+  id: ColumnId
+  place: DropPlace | null
+}
+
 export function Results(props: Props) {
-  const { result, rows, prefs, sort, listRef } = props
+  const { result, rows, prefs, sort, filter, listRef } = props
   const height = prefs.details ? ROW_TALL : ROW_FLAT
   const [top, setTop] = useState(0)
   const [view, setView] = useState(600)
   const [width, setWidth] = useState(900)
+  const [bar, setBar] = useState(0)
   const fit = fitting(prefs, width)
-  const visible = COLUMNS.filter((column) => fit.includes(column.key))
-  const template = `30px minmax(160px, 1fr) ${visible.map((column) => `${prefs.widths[column.key]}px`).join(' ')}`
+  const columns = prefs.order.filter((id) => id === 'titel' || fit.includes(id))
+  const titleAt = columns.indexOf('titel')
+  const template = `30px ${columns
+    .map((id) => (id === 'titel' ? 'minmax(160px, 1fr)' : `${prefs.widths[id]}px`))
+    .join(' ')}`
+  const [menu, setMenu] = useState<OpenMenu | null>(null)
+  const headRef = useRef<HTMLDivElement>(null)
+  const [move, setMove] = useState<ColumnMove | null>(null)
+  const stopMove = useRef<(() => void) | null>(null)
+  /** Nach dem Ziehen landet der Klick oft noch auf dem Spaltenkopf: Er sortiert dann nicht */
+  const wasMoved = useRef(false)
+  /** Die Spalte, deren Kopf nach dem Schieben mit der Tastatur den Fokus behält */
+  const refocus = useRef<ColumnId | null>(null)
+  /** Ziehen endet mit der Ansicht, die dann gilt, nicht mit der vom Drücken */
+  const latest = useRef({ prefs, onPrefs: props.onPrefs })
+  latest.current = { prefs, onPrefs: props.onPrefs }
+  useEffect(() => () => stopMove.current?.(), [])
+  useLayoutEffect(() => {
+    if (refocus.current === null) return
+    headRef.current?.querySelector<HTMLElement>(`.hc[data-col="${refocus.current}"] .st`)?.focus()
+    refocus.current = null
+  })
 
   useEffect(() => {
     const list = listRef.current
@@ -226,6 +309,8 @@ export function Results(props: Props) {
     const observer = new ResizeObserver(() => {
       setView(list.clientHeight)
       setWidth(list.clientWidth)
+      // Der Kopf lässt so viel Platz frei, wie der Rollbalken der Liste breit ist
+      setBar(list.offsetWidth - list.clientWidth)
     })
     observer.observe(list)
     return () => observer.disconnect()
@@ -242,92 +327,294 @@ export function Results(props: Props) {
     }
   })
 
-  const drag = (key: ColumnKey) => (event: PointerEvent) => {
+  /**
+   * Der Betreff nimmt den Rest der Breite. Darum sitzt der Griff an der Kante, die sich bewegt:
+   * links vom Betreff rechts an der Spalte, rechts vom Betreff links.
+   */
+  const resize = (id: ColumnKey, isEnd: boolean) => (event: PointerEvent) => {
+    if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
     const startX = event.clientX
-    const start = prefs.widths[key]
-    const move = (moved: PointerEvent) => {
-      // Der Griff sitzt links der Spalte: nach links ziehen macht sie breiter
-      const width = Math.max(MIN_WIDTH, Math.round(start - (moved.clientX - startX)))
-      props.onPrefs({ ...prefs, widths: { ...prefs.widths, [key]: width } })
+    const start = prefs.widths[id]
+    const onMove = (moved: PointerEvent) => {
+      const delta = (moved.clientX - startX) * (isEnd ? 1 : -1)
+      const now = latest.current
+      now.onPrefs({
+        ...now.prefs,
+        widths: { ...now.prefs.widths, [id]: Math.max(MIN_WIDTH, Math.round(start + delta)) },
+      })
     }
     const stop = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerup', stop)
+      document.removeEventListener('pointercancel', stop)
     }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerup', stop)
+    document.addEventListener('pointercancel', stop)
+  }
+  const resetWidth = (id: ColumnKey) =>
+    props.onPrefs({ ...prefs, widths: { ...prefs.widths, [id]: DEFAULT_PREFS.widths[id] } })
+
+  const headBoxes = (): ColumnBox[] =>
+    [...(headRef.current?.querySelectorAll<HTMLElement>('.hr .hc[data-col]') ?? [])].map((head) => {
+      const box = head.getBoundingClientRect()
+      return { id: head.dataset.col as ColumnId, left: box.left, right: box.right }
+    })
+
+  const startMove = (id: ColumnId, event: PointerEvent) => {
+    stopMove.current?.()
+    wasMoved.current = false
+    if (event.button !== 0) return
+    const fromX = event.clientX
+    let place: DropPlace | null = null
+    let isCancelled = false
+    const onMove = (moved: PointerEvent) => {
+      if (isCancelled) return
+      if (!wasMoved.current && Math.abs(moved.clientX - fromX) < MOVE_START) return
+      const next = dropPlace(headBoxes(), moved.clientX)
+      if (wasMoved.current && next?.id === place?.id && next?.side === place?.side) return
+      wasMoved.current = true
+      place = next
+      setMove({ id, place })
+    }
+    const onEnd = () => {
+      stopMove.current?.()
+      // Der Klick dieses Loslassens kommt noch vor der Zeitschaltung; ein späterer sortiert wieder
+      setTimeout(() => {
+        wasMoved.current = false
+      }, 0)
+      if (!place) return
+      const now = latest.current
+      const order = moveBeside(now.prefs.order, id, place.id, place.side)
+      if (order !== now.prefs.order) now.onPrefs({ ...now.prefs, order })
+    }
+    const onKey = (pressed: KeyboardEvent) => {
+      if (pressed.key !== 'Escape' || !wasMoved.current || isCancelled) return
+      pressed.preventDefault()
+      pressed.stopPropagation()
+      // Bis zum Loslassen bleibt es dabei: Die Spalte fällt nirgends hin
+      isCancelled = true
+      place = null
+      setMove(null)
+    }
+    stopMove.current = () => {
+      stopMove.current = null
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerup', onEnd)
+      document.removeEventListener('pointercancel', onEnd)
+      document.removeEventListener('keydown', onKey, true)
+      setMove(null)
+    }
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerup', onEnd)
+    document.addEventListener('pointercancel', onEnd)
+    document.addEventListener('keydown', onKey, true)
   }
 
-  const head = (key: SortKey, label: string, title: string, grip?: ColumnKey) => {
-    const dir = sort?.key === key ? sort.dir : 0
-    const groupBy = GROUP_BY[key]
-    /** Ein Eintrag des Spaltenmenüs: schliesst das Menü und tut das Seine */
-    const item = (text: string, run: () => void) => (
-      <button
-        type="button"
-        class="flat"
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open')
-          run()
-        }}
-      >
-        {text}
-      </button>
-    )
+  const stepWithKeys = (id: ColumnId, event: KeyboardEvent) => {
+    const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : null
+    if (!event.altKey || direction === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    const order = stepColumn(prefs.order, columns, id, direction)
+    if (order === prefs.order) return
+    refocus.current = id
+    props.onPrefs({ ...prefs, order })
+  }
+
+  const menuGroups = (id: ColumnId): MenuGroup[] => {
+    const step = sort.find((each) => each.key === id)
+    const isSingle = sort.length === 1
+    const groupBy = GROUP_BY[id]
+    return [
+      [
+        {
+          id: 'asc',
+          label: 'Aufsteigend sortieren',
+          isChecked: isSingle && step?.dir === 1,
+          run: () => props.onSort(sortBy(id, 1)),
+        },
+        {
+          id: 'desc',
+          label: 'Absteigend sortieren',
+          isChecked: isSingle && step?.dir === -1,
+          run: () => props.onSort(sortBy(id, -1)),
+        },
+        ...(step
+          ? [
+              {
+                id: 'unsort',
+                label: 'Sortierung aufheben',
+                run: () => props.onSort(sort.filter((each) => each.key !== id)),
+              },
+            ]
+          : []),
+      ],
+      groupBy
+        ? [
+            prefs.group === groupBy
+              ? {
+                  id: 'group',
+                  label: 'Gruppierung aufheben',
+                  run: () => props.onPrefs({ ...prefs, group: '' }),
+                }
+              : {
+                  id: 'group',
+                  label: `Nach ${groupLabel(groupBy)} gruppieren`,
+                  run: () => {
+                    props.onClosed([])
+                    props.onPrefs({ ...prefs, group: groupBy })
+                  },
+                },
+          ]
+        : [],
+      [
+        {
+          id: 'hide',
+          label: 'Spalte ausblenden',
+          isDisabled: id === 'titel',
+          run: () => {
+            if (id !== 'titel') {
+              props.onPrefs({ ...prefs, columns: { ...prefs.columns, [id]: false } })
+            }
+          },
+        },
+        {
+          id: 'width',
+          label: 'Standardbreite',
+          isDisabled: id === 'titel' || prefs.widths[id] === DEFAULT_PREFS.widths[id],
+          run: () => {
+            if (id !== 'titel') resetWidth(id)
+          },
+        },
+      ],
+      [
+        {
+          id: 'filter',
+          label: 'Filterzeile',
+          isChecked: prefs.filterRow,
+          run: () => props.onPrefs({ ...prefs, filterRow: !prefs.filterRow }),
+        },
+        { id: 'columns', label: 'Spalten …', run: props.onColumns },
+      ],
+    ]
+  }
+
+  const head = (id: ColumnId, at: number) => {
+    const { label, title } = columnInfo(id)
+    const index = sort.findIndex((each) => each.key === id)
+    const step = sort[index]
+    const classes = [
+      'hc',
+      NUMBERS.includes(id) ? 'num' : '',
+      move?.id === id ? 'drag' : '',
+      move?.place?.id === id ? (move.place.side === 'before' ? 'dropb' : 'dropa') : '',
+    ]
+    const menuTitle = `Spalte «${label}»: sortieren, gruppieren, ausblenden`
     return (
-      <div class="hc" key={key}>
-        {grip ? (
-          <span class="grip" title="Ziehen ändert die Breite" onPointerDown={drag(grip)} />
+      // biome-ignore lint/a11y/useSemanticElements: Die Liste rollt mit eigenen Zeilen; eine echte Tabelle kann das nicht
+      // biome-ignore lint/a11y/useFocusableInteractive: Den Fokus nehmen die Knöpfe im Kopf
+      <div
+        class={classes.filter(Boolean).join(' ')}
+        key={id}
+        role="columnheader"
+        data-col={id}
+        aria-sort={step ? (step.dir === 1 ? 'ascending' : 'descending') : undefined}
+      >
+        <div class="th">
+          <button
+            type="button"
+            class="st"
+            title={`${title}. Klick sortiert, Umschalt+Klick nach einer weiteren Spalte; ziehen oder Alt+Pfeil stellt die Spalte um.`}
+            onPointerDown={(event) => startMove(id, event)}
+            onKeyDown={(event) => stepWithKeys(id, event)}
+            onClick={(event) => {
+              if (wasMoved.current) {
+                wasMoved.current = false
+                return
+              }
+              props.onSort(toggleSort(sort, id, event.shiftKey))
+            }}
+          >
+            <span class="t">{label}</span>
+            {step ? (
+              <span class="ar">
+                {step.dir === 1 ? '▲' : '▼'}
+                {sort.length > 1 ? index + 1 : ''}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            class="cm"
+            aria-label={menuTitle}
+            title={menuTitle}
+            aria-haspopup="menu"
+            aria-expanded={menu?.id === id}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              setMenu({ id, x: box.left, y: box.bottom + 2, origin: event.currentTarget })
+            }}
+          >
+            ⋮
+          </button>
+        </div>
+        {id !== 'titel' ? (
+          // biome-ignore lint/a11y/noStaticElementInteractions: Griff für die Maus; mit der Tastatur über das Spaltenmenü
+          <span
+            class={`trz ${at < titleAt ? 'end' : 'start'}`}
+            title="Ziehen ändert die Breite, ein Doppelklick stellt sie zurück"
+            onPointerDown={resize(id, at < titleAt)}
+            onDblClick={() => resetWidth(id)}
+          />
         ) : null}
-        <button
-          type="button"
-          class="flat"
-          title={`${title}. Klick sortiert danach; ein dritter Klick stellt die eigene Reihenfolge wieder her.`}
-          onClick={() =>
-            props.onSort(
-              dir === 0
-                ? { key, dir: key === 'datum' || key === 'size' ? -1 : 1 }
-                : dir === (key === 'datum' || key === 'size' ? -1 : 1)
-                  ? { key, dir: dir === 1 ? -1 : 1 }
-                  : null,
-            )
-          }
-        >
-          <span class="cut">{label}</span>
-          {dir ? <span class="arrow">{dir === 1 ? '▲' : '▼'}</span> : null}
-        </button>
-        <details class="drop colmenu">
-          <summary title={`Spalte «${label}»: sortieren, gruppieren, ausblenden`}>
-            <span aria-hidden="true">⋮</span>
-          </summary>
-          <div class={`pop${grip ? ' right' : ''}`} role="menu">
-            {item('Aufsteigend sortieren', () => props.onSort({ key, dir: 1 }))}
-            {item('Absteigend sortieren', () => props.onSort({ key, dir: -1 }))}
-            {dir ? item('Sortierung aufheben', () => props.onSort(null)) : null}
-            {groupBy && prefs.group !== groupBy
-              ? item(`Nach ${groupLabel(groupBy)} gruppieren`, () => {
-                  props.onClosed([])
-                  props.onPrefs({ ...prefs, group: groupBy })
-                })
-              : null}
-            {groupBy && prefs.group === groupBy
-              ? item('Gruppierung aufheben', () => props.onPrefs({ ...prefs, group: '' }))
-              : null}
-            {grip
-              ? item('Spalte ausblenden', () =>
-                  props.onPrefs({ ...prefs, columns: { ...prefs.columns, [grip]: false } }),
-                )
-              : null}
-          </div>
-        </details>
       </div>
     )
   }
 
-  const slice: preact.JSX.Element[] = []
+  const filterCell = (id: ColumnId) => {
+    const { label } = columnInfo(id)
+    const value = filter[id] ?? ''
+    const set = (text: string) => {
+      const next = { ...filter }
+      if (text === '') delete next[id]
+      else next[id] = text
+      props.onFilter(next)
+    }
+    return (
+      <div class={`tfi${value === '' ? '' : ' on'}`} key={id}>
+        <input
+          type="text"
+          data-filter={id}
+          value={value}
+          placeholder="Filter"
+          aria-label={`Spalte «${label}» filtern`}
+          onInput={(event) => set(event.currentTarget.value)}
+        />
+        {value !== '' ? (
+          <button
+            type="button"
+            class="tfx"
+            data-clear={id}
+            aria-label={`Filter von «${label}» löschen`}
+            title={`Filter von «${label}» löschen`}
+            // Das Drücken nimmt dem Feld den Fokus nicht
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.currentTarget.parentElement?.querySelector('input')?.focus()
+              set('')
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        ) : null}
+      </div>
+    )
+  }
+
+  const slice: JSX.Element[] = []
   for (let i = first; i < last; i += 1) {
     const row = rows[i]
     const style = { top: `${i * height}px`, height: `${height}px`, gridTemplateColumns: template }
@@ -343,11 +630,13 @@ export function Results(props: Props) {
           aria-expanded={row.isOpen}
           onClick={() => props.onGroup(row.name)}
         >
-          <Icon name={row.isOpen ? 'down' : 'right'} />
-          <b class="cut">
+          <span class="tw" aria-hidden="true">
+            {row.isOpen ? '▾' : '▸'}
+          </span>
+          <span class="k cut">
             {groupLabel(prefs.group)}: {row.name}
-          </b>
-          <span class="dim">{formatCount(row.count)}</span>
+          </span>
+          <span class="n">{formatCount(row.count)}</span>
         </button>,
       )
     } else if (row.kind === 'divider') {
@@ -381,7 +670,7 @@ export function Results(props: Props) {
             props.onMenu(i, event.clientX, event.clientY)
           }}
         >
-          <Entry row={row} result={result} prefs={prefs} columns={fit} />
+          <Entry row={row} result={result} prefs={prefs} columns={columns} />
         </div>,
       )
     }
@@ -412,10 +701,21 @@ export function Results(props: Props) {
           </button>
         </div>
       ) : null}
-      <div class="thead" style={{ gridTemplateColumns: template }}>
-        <div class="hc" />
-        {head('titel', 'Betreff / Titel', 'Betreff, Titel, Name oder Dateiname')}
-        {visible.map((column) => head(column.key, column.label, column.title, column.key))}
+      <div
+        class={`thead${move ? ' moving' : ''}`}
+        ref={headRef}
+        style={{ paddingRight: `${bar}px` }}
+      >
+        <div class="hr" style={{ gridTemplateColumns: template }}>
+          <div class="hc c0" />
+          {columns.map(head)}
+        </div>
+        {prefs.filterRow ? (
+          <div class="tfl" style={{ gridTemplateColumns: template }}>
+            <div class="c0" />
+            {columns.map(filterCell)}
+          </div>
+        ) : null}
       </div>
       <div
         class="list"
@@ -428,7 +728,22 @@ export function Results(props: Props) {
         <div class="space" style={{ height: `${rows.length * height}px` }}>
           {slice}
         </div>
+        {rows.length === 0 && Object.keys(filter).length ? (
+          <p class="tempty">Kein Treffer passt zur Filterzeile.</p>
+        ) : null}
       </div>
+      {menu ? (
+        <TableMenu
+          title={`Spalte «${columnInfo(menu.id).label}»`}
+          groups={menuGroups(menu.id)}
+          x={menu.x}
+          y={menu.y}
+          onClose={(keepsFocus) => {
+            setMenu(null)
+            if (keepsFocus && menu.origin.isConnected) menu.origin.focus()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

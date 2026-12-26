@@ -5,6 +5,7 @@ import type { FacetGroup } from '../core/engine'
 import {
   CRITERIA,
   type CriterionKey,
+  negate,
   parse,
   SCOPE_KEYS,
   switchOff,
@@ -36,15 +37,68 @@ const EXAMPLES: Partial<Record<CriterionKey, string>> = {
 }
 
 export function Chips({ query, result, onQuery }: ChipsProps) {
-  const tokens = parse(query).filter((token) => token.kind === 'krit' || token.kind === 'aus')
+  const tokens = parse(query).filter(
+    (token) =>
+      token.kind === 'krit' || token.kind === 'aus' || (token.kind === 'wort' && token.nicht),
+  )
   if (!tokens.length) return null
   const dropped = new Map(result?.dropped ?? [])
   const invalid = result?.query === query ? result.invalid : []
   return (
     <div class="chips">
       {tokens.map((token) => {
+        if (token.kind === 'wort') {
+          const turn = () => onQuery(negate(query, token))
+          return (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: Der Knopf im Schalter tut dasselbe mit der Tastatur
+            // biome-ignore lint/a11y/noStaticElementInteractions: siehe oben
+            <span
+              key={`${token.start}`}
+              class="chip not"
+              title={
+                'Ausschliessend: Was dieses Wort enthält, fällt weg.\nStrg+Klick macht daraus wieder ein Suchwort.'
+              }
+              onClick={(event) => {
+                if (!event.ctrlKey && !event.metaKey) return
+                event.preventDefault()
+                turn()
+              }}
+            >
+              <button
+                type="button"
+                class="neg flat"
+                aria-pressed={true}
+                title="Wieder als Suchwort (Strg+Klick)"
+                aria-label={`${token.value} nicht mehr ausschliessen`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  turn()
+                }}
+              >
+                <Icon name="not" />
+              </button>
+              <span class="what">
+                <b class="nw">nicht</b> {token.value}
+              </span>
+              <button
+                type="button"
+                class="x flat"
+                title="Dieses Wort entfernen"
+                aria-label={`nicht ${token.value} entfernen`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onQuery(without(query, token))
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          )
+        }
         if (token.kind !== 'krit' && token.kind !== 'aus') return null
         const isOff = token.kind === 'aus'
+        const isNot = token.nicht
+        const turn = () => onQuery(negate(query, token))
         const bad = isOff
           ? []
           : valuesOf(token).filter((value) =>
@@ -59,20 +113,25 @@ export function Chips({ query, result, onQuery }: ChipsProps) {
           // biome-ignore lint/a11y/noStaticElementInteractions: siehe oben
           <span
             key={`${token.start}`}
-            class={`chip${bad.length ? ' bad' : ''}${isScope ? ' scope' : ''}${isOff ? ' off' : ''}`}
+            class={`chip${bad.length ? ' bad' : ''}${isScope ? ' scope' : ''}${isOff ? ' off' : ''}${isNot ? ' not' : ''}`}
             title={`${
               isOff
                 ? 'Ausgeschaltet: Dieses Kriterium schränkt gerade nicht ein.'
                 : bad.length
                   ? `«${bad.join(', ')}» verstehe ich nicht; es schränkt nicht ein. ${EXAMPLES[token.key] ?? ''}`
-                  : isScope
-                    ? 'Hier wird gesucht. Entfernen oder Strg+F weitet die Suche aus.'
-                    : CRITERIA[token.key].hint
-            }\nUmschalt+Klick schaltet es ${isOff ? 'wieder ein' : 'aus, ohne es zu löschen'}.`}
+                  : isNot
+                    ? 'Ausschliessend: Was hier zutrifft, fällt weg.'
+                    : isScope
+                      ? 'Hier wird gesucht. Entfernen oder Strg+F weitet die Suche aus.'
+                      : CRITERIA[token.key].hint
+            }\nUmschalt+Klick schaltet es ${isOff ? 'wieder ein' : 'aus, ohne es zu löschen'}.\nStrg+Klick ${
+              isNot ? 'schliesst nicht mehr aus' : 'kehrt es um: Treffer damit fallen weg'
+            }.`}
             onClick={(event) => {
-              if (!event.shiftKey) return
+              if (event.ctrlKey || event.metaKey) turn()
+              else if (event.shiftKey) flip()
+              else return
               event.preventDefault()
-              flip()
             }}
           >
             <button
@@ -88,7 +147,25 @@ export function Chips({ query, result, onQuery }: ChipsProps) {
             >
               <Icon name={isOff ? 'eyeOff' : 'eye'} />
             </button>
+            <button
+              type="button"
+              class="neg flat"
+              aria-pressed={isNot}
+              title={
+                isNot
+                  ? 'Nicht mehr ausschliessen (Strg+Klick)'
+                  : 'Umkehren: Treffer damit fallen weg (Strg+Klick)'
+              }
+              aria-label={`${CRITERIA[token.key].label} ${token.value} ${isNot ? 'nicht mehr ausschliessen' : 'ausschliessen'}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                turn()
+              }}
+            >
+              <Icon name="not" />
+            </button>
             <span class="what">
+              {isNot ? <b class="nw">nicht </b> : null}
               <span class="dim">{CRITERIA[token.key].label}:</span> {token.value}
             </span>
             {bad.length ? <Icon name="info" /> : null}

@@ -192,63 +192,6 @@
   padding: 4px 6px;
   align-self: flex-start;
 }
-.chips {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 0 12px 8px;
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--chip);
-  border: 1px solid var(--acc);
-  border-radius: 13px;
-  padding: 1px 3px 1px 10px;
-  max-width: 100%;
-}
-.chip.scope {
-  border-style: dashed;
-}
-.chip.bad {
-  background: var(--warnbg);
-  border-color: var(--warn);
-  color: var(--warn);
-}
-.chip .gone {
-  background: var(--warnbg);
-  color: var(--warn);
-  border-radius: 8px;
-  padding: 0 6px;
-  font-size: 11px;
-}
-.chip .x,
-.chip .sw {
-  min-height: 20px;
-  padding: 0 3px;
-  border-radius: 10px;
-}
-.chip:has(.sw) {
-  padding-left: 3px;
-}
-.chip .sw {
-  color: var(--dim);
-}
-/* Ausgeschaltet: bleibt lesbar stehen, durchgestrichen und in eigener Farbe */
-.chip.off {
-  background: none;
-  border-style: dotted;
-  border-color: var(--off, var(--dim));
-  color: var(--off, var(--dim));
-}
-.chip.off .what {
-  text-decoration: line-through;
-}
-.chip.off .dim,
-.chip.off .sw {
-  color: inherit;
-}
 .cols {
   flex: 1;
   min-height: 0;
@@ -365,67 +308,252 @@
 .groupbar .chip {
   border-color: transparent;
 }
+/* Der Kopf der Tabelle, wie in Linus-Aufgaben: sortieren, Spaltenmenü, Griff für die Breite,
+   darunter die Filterzeile */
 .thead {
-  display: grid;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: var(--pane);
-  padding-right: 12px;
+}
+.thead .hr,
+.thead .tfl {
+  display: grid;
 }
 .hc {
   position: relative;
   min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.hc .th {
   display: flex;
   align-items: center;
 }
-.hc > button {
+.hc .st {
   flex: 1;
   min-width: 0;
-  justify-content: flex-start;
-  font-weight: 700;
-  color: var(--ink);
+  min-height: 0;
+  border: 0;
   border-radius: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
   padding: 6px 2px 6px 8px;
-}
-.hc .arrow {
-  font-size: 10px;
-  color: var(--acc);
-}
-.colmenu > summary {
-  border: none;
-  min-height: 22px;
-  padding: 0 5px;
+  cursor: pointer;
+  text-align: left;
   color: var(--dim);
-  font-weight: 700;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
 }
-.colmenu > summary:hover,
-.colmenu[open] > summary {
+.hc .st .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hc .st:hover,
+.hc[aria-sort] .st {
+  color: var(--ink);
+}
+.hc .ar {
+  color: var(--acc);
+  font-size: 11px;
+  flex: none;
+}
+.hc .cm {
+  border: 0;
+  min-height: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 4px 3px;
+  border-radius: 4px;
+  color: var(--dim);
+  flex: none;
+  margin-right: 6px;
+  font: inherit;
+  line-height: 1;
+}
+.hc .cm:hover,
+.hc .cm[aria-expanded="true"] {
   background: var(--hover);
   color: var(--ink);
 }
-.colmenu .pop {
-  min-width: 210px;
-  font-weight: 400;
+/* Eine Spalte wird am Kopf an eine andere Stelle gezogen */
+.thead.moving,
+.thead.moving .st {
+  cursor: grabbing;
+  user-select: none;
 }
-.grip {
+.hc.drag .th {
+  opacity: 0.45;
+}
+.hc.dropb {
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+.hc.dropa {
+  box-shadow: inset -3px 0 0 var(--acc);
+}
+/* Der Griff sitzt an der Kante der Spalte, die sich beim Ziehen bewegt */
+.trz {
   position: absolute;
-  left: -3px;
-  top: 0;
-  bottom: 0;
+  top: 4px;
+  bottom: 4px;
   width: 7px;
   cursor: col-resize;
   z-index: 1;
+  touch-action: none;
 }
-.grip::after {
+.trz.end {
+  right: -3px;
+}
+.trz.start {
+  left: -4px;
+}
+.trz::after {
   content: "";
   position: absolute;
+  top: 0;
+  bottom: 0;
   left: 3px;
-  top: 5px;
-  bottom: 5px;
-  border-left: 1px solid var(--line);
+  width: 1px;
+  background: var(--line);
 }
-.grip:hover::after {
+.trz:hover::after {
+  width: 3px;
+  left: 2px;
+  background: var(--acc);
+}
+.tfl {
+  padding-bottom: 5px;
+}
+.tfi {
+  position: relative;
+  min-width: 0;
+  padding: 0 4px 0 6px;
+}
+.tfi input {
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  background: var(--pane);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+/* Das «x» im Filterfeld einer Spalte: nur da, wenn etwas drinsteht */
+.tfi.on input {
+  padding-right: 22px;
   border-color: var(--acc);
+}
+.tfx {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin-top: -9px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--dim);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.tfx:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.tfx svg.i {
+  width: 12px;
+  height: 12px;
+}
+.tempty {
+  padding: 40px;
+  text-align: center;
+  color: var(--dim);
+}
+.tools .filtered {
+  color: var(--acc);
+}
+/* Das Spaltenmenü: Zeilen mit Häkchen, auch gesperrte */
+.tmenu {
+  min-width: 210px;
+}
+.tmenu button {
+  width: 100%;
+  gap: 6px;
+}
+.tmenu button:disabled {
+  color: var(--dim);
+  opacity: 0.6;
+  cursor: default;
+  background: transparent;
+}
+.tmenu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+.tmenu .ck {
+  width: 16px;
+  flex: none;
+  color: var(--acc);
+  display: inline-flex;
+}
+.tmenu .ck svg.i {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+/* Dialog «Spalten» */
+.dialog.tcols {
+  width: min(400px, 94vw);
+}
+.dialog.tcols ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dialog.tcols li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--pane);
+}
+.dialog.tcols li.drag {
+  box-shadow: 0 4px 14px var(--shadow);
+  position: relative;
+  z-index: 1;
+}
+.dialog.tcols li label {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  padding: 3px 0;
+  margin: 0;
+}
+.dialog.tcols .grab {
+  cursor: grab;
+  color: var(--dim);
+  padding: 2px 4px;
+  touch-action: none;
+  user-select: none;
+}
+.dialog.tcols li button:disabled {
+  opacity: 0.3;
 }
 .list {
   flex: 1;
@@ -497,7 +625,6 @@
 }
 .row.group {
   display: flex;
-  gap: 8px;
   align-items: center;
   width: 100%;
   border-radius: 0;
@@ -505,8 +632,20 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg);
   justify-content: flex-start;
-  padding: 0 8px;
+  padding: 0 10px;
   font-size: 13.5px;
+  font-weight: 600;
+  gap: 4px;
+}
+.row.group .tw {
+  width: 16px;
+  flex: none;
+  color: var(--dim);
+}
+.row.group .n {
+  color: var(--dim);
+  font-weight: 400;
+  margin-left: 6px;
 }
 .row.divider {
   display: flex;
@@ -625,14 +764,39 @@
   color: var(--dim);
   font-size: 12px;
 }
-.preview .file {
+/* Anhänge: unten an der Vorschau wie in Thunderbirds Nachrichtenfenster; sie rollen nicht mit */
+.preview .files {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  padding: 6px 10px 8px;
+  max-height: 34%;
+  overflow: auto;
+}
+.preview .files .sum {
   display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 4px 4px;
+}
+.preview .files .list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.preview .file {
+  display: inline-flex;
   gap: 5px;
   justify-content: flex-start;
-  width: 100%;
-  min-height: 22px;
-  padding: 1px 4px;
-  margin-left: -4px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--pane);
   text-align: left;
 }
 /* Fundstellen im Objekt rechts: hinterlegt wie «Im Text suchen» in Linus-Mail */
@@ -782,6 +946,22 @@
 .menu button {
   justify-content: flex-start;
   min-width: 0;
+}
+.menu .cap {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.menu .cap .hint {
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+/* Strg gedrückt: Die Einträge schliessen aus */
+.menu.not .cap,
+.menu .nw {
+  color: var(--not, #d1242f);
 }
 .dialog {
   position: fixed;

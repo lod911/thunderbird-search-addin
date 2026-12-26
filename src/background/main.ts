@@ -60,9 +60,6 @@ async function applyChrome(): Promise<void> {
     hideSearchBar: settings.hideSearchBar,
     hideQuickFilter: settings.hideQuickFilter,
     hideSearchMenus: settings.hideSearchMenus,
-    showQuickField: settings.showQuickField,
-    showQuickButton: settings.showQuickButton,
-    showSearchButton: settings.showSearchButton,
   })
 }
 await applyChrome()
@@ -221,15 +218,10 @@ async function showQuick(details?: QuickDetails): Promise<void> {
     quick = null
   }
   const parent = front?.type === 'normal' ? front : (await tb.windows.getAll())[0]
-  const anchor = details?.anchor
-  const left = anchor
-    ? Math.max(0, Math.round(anchor.left + (anchor.width - QUICK_SIZE.width) / 2))
-    : Math.round((parent?.left ?? 0) + ((parent?.width ?? 1200) - QUICK_SIZE.width) / 2)
-  const top = anchor
-    ? Math.round(anchor.top)
-    : Math.round(
-        (parent?.top ?? 0) + Math.max(60, ((parent?.height ?? 800) - QUICK_SIZE.height) / 4),
-      )
+  const left = Math.round((parent?.left ?? 0) + ((parent?.width ?? 1200) - QUICK_SIZE.width) / 2)
+  const top = Math.round(
+    (parent?.top ?? 0) + Math.max(60, ((parent?.height ?? 800) - QUICK_SIZE.height) / 4),
+  )
   const params = new URLSearchParams({ in: place.area, label: place.label })
   const created = await tb.windows.create({
     url: `${tb.runtime.getURL(QUICK_PAGE)}?${params}`,
@@ -349,7 +341,7 @@ const handlers: Handlers = {
   },
   accounts: () => indexer.accountList(),
   control: (input) => {
-    if (input.what === 'retry') indexer.retryFailed()
+    if (input.what === 'retry') safely('Erneut lesen', () => indexer.retryFailed())
     else
       safely('Verzeichnis', () => (input.what === 'rebuild' ? indexer.rebuild() : indexer.sync()))
     return null

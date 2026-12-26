@@ -190,7 +190,9 @@ describe('Eingrenzen', () => {
     const head = (await client.texts('.preview dl')).join('')
     expect(head).toContain('Mira Keller <mira.keller@reisewerk.example>')
     expect(head).toContain('Reisewerk AG')
-    expect(head).toContain(PDF)
+    // Die Anhänge stehen unten, wie in Thunderbirds eigenem Fenster
+    expect(head).not.toContain(PDF)
+    expect((await client.texts('.preview .files .file')).join(' ')).toContain(PDF)
     await client.screenshot('05-vorschau.png')
     await client.click('.preview .val', 'Reisewerk AG')
     await client.settled()
@@ -258,7 +260,7 @@ describe('Eingrenzen', () => {
     const narrow = (await client.texts('.sug .it .k')).filter((text) => text.startsWith('firma:'))
     expect(narrow.join(' ').toLowerCase()).toContain('reisewerk')
     const groups = await client.texts('.sug .cap')
-    expect(groups).toEqual(['Enger suchen', 'Kriterien'])
+    expect(groups).toEqual(['Enger suchen', 'Verknüpfen', 'Kriterien'])
     const criteria = await client.texts('.sug .it .k')
     expect(criteria).toContain('von:')
     expect(criteria).toContain('anhang:')
@@ -276,7 +278,7 @@ describe('Eingrenzen', () => {
       select.value = 'art';
       select.dispatchEvent(new content.Event('change', { bubbles: true }));`)
     await client.waitForText('.row.group', 'Mails')
-    expect((await client.texts('.row.group')).map((text) => text.replace(/\d+$/, ''))).toEqual([
+    expect(await client.texts('.row.group .k')).toEqual([
       'Art: Mails',
       'Art: Anhänge',
       'Art: Aufgaben',
@@ -296,10 +298,22 @@ describe('Eingrenzen', () => {
     await client.click('.groupbar .chip button')
     await client.waitFor('ohne Gruppen', async () => (await client.count('.row.group')) === 0)
     // Aus dem Menü einer Spalte lässt sich nach ihr gruppieren
-    await client.click('.thead .colmenu button', 'Nach Zeitraum gruppieren')
+    await client.click('.thead .hc[data-col="datum"] .cm')
+    await client.waitForText('.tmenu button', 'Nach Zeitraum gruppieren')
+    await client.click('.tmenu button', 'Nach Zeitraum gruppieren')
     await client.waitForText('.row.group', 'Zeitraum: ')
-    await client.click('.thead .colmenu button', 'Gruppierung aufheben')
+    await client.click('.thead .hc[data-col="datum"] .cm')
+    await client.waitForText('.tmenu button', 'Gruppierung aufheben')
+    await client.click('.tmenu button', 'Gruppierung aufheben')
     await client.waitFor('ohne Gruppen', async () => (await client.count('.row.group')) === 0)
+    // Die Filterzeile lässt nur, was in der Spalte steht
+    const all = await client.count('.row.entry')
+    await client.fill('.tfl input[data-filter="titel"]', 'pass')
+    await client.waitFor('gefiltert', async () => (await client.count('.row.entry')) === 1)
+    expect(await client.titles()).toEqual(['Pass verlängern'])
+    expect((await client.texts('.tools .filtered')).join('')).toContain('davon 1')
+    await client.click('.tools .filtered button', 'Filter löschen')
+    await client.waitFor('ohne Filter', async () => (await client.count('.row.entry')) === all)
     await client.click('.thead button', 'Datum')
     await sleep(400)
     const first = await client.titles()

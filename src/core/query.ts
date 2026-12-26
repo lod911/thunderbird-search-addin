@@ -201,19 +201,36 @@ export const criterionOf = (name: string): CriterionKey | undefined => BY_NAME.g
 /** Dieses Zeichen vor einem Kriterium schaltet es aus: «#von:mira» bleibt stehen und gilt nicht */
 export const OFF_MARK = '#'
 
+/** Dieses Wort vor einem Stück kehrt es um: «nicht von:mira» nimmt Miras Mails weg */
+export const NOT_WORD = 'nicht'
+const NOT_AT = /^(nicht|not)(?=\s|$)/i
+
 export type Token =
-  | { kind: 'wort'; value: string; genau: boolean; start: number; end: number }
+  | {
+      kind: 'wort'
+      value: string
+      genau: boolean
+      /** ausschliessend: Was das Wort enthält, fällt weg */
+      nicht: boolean
+      start: number
+      /** Wo das Stück selbst beginnt, nach «#» und «nicht» */
+      at: number
+      end: number
+    }
   | {
       /** `aus`: ausgeschaltet; es steht in der Eingabe, schränkt aber nicht ein */
       kind: 'krit' | 'aus'
       key: CriterionKey
       value: string
       genau: boolean
+      /** ausschliessend: Was zutrifft, fällt weg */
+      nicht: boolean
       start: number
+      at: number
       end: number
     }
   /** «von:» ohne Wert: Die Eingabe läuft noch */
-  | { kind: 'offen'; key: CriterionKey; value: ''; start: number; end: number }
+  | { kind: 'offen'; key: CriterionKey; value: ''; start: number; at: number; end: number }
 
 export const DATE_KEYS: ReadonlySet<CriterionKey> = new Set(['datum', 'vor', 'nach', 'seit'])
 /** So viele Wörter darf ein Datum zusätzlich haben */
@@ -233,14 +250,42 @@ const LIST_KEYS: ReadonlySet<CriterionKey> = new Set([
   'typ',
 ])
 
-/** Die einzelnen Werte eines Kriteriums; mit Komma Aufgezähltes gilt wahlweise */
-export const valuesOf = (token: { key: CriterionKey; value: string; genau: boolean }): string[] =>
+export interface Part {
+  value: string
+  genau: boolean
+}
+
+/** Trennt an Kommas, die nicht in Anführungszeichen stehen */
+function splitList(raw: string): string[] {
+  const out: string[] = []
+  let from = 0
+  let isQuoted = false
+  for (let at = 0; at < raw.length; at += 1) {
+    if (raw[at] === '"') isQuoted = !isQuoted
+    else if (raw[at] === ',' && !isQuoted) {
+      out.push(raw.slice(from, at))
+      from = at + 1
+    }
+  }
+  out.push(raw.slice(from))
+  return out.map((part) => part.trim()).filter(Boolean)
+}
+
+/**
+ * Die einzelnen Werte eines Kriteriums; mit Komma Aufgezähltes gilt wahlweise. Ein Wert mit
+ * Leerzeichen steht in der Aufzählung in Anführungszeichen: «konto:"Lokale Ordner",Firma».
+ */
+export const partsOf = (token: { key: CriterionKey; value: string; genau: boolean }): Part[] =>
   !token.genau && LIST_KEYS.has(token.key) && token.value.includes(',')
-    ? token.value
-        .split(',')
-        .map((part) => part.trim())
-        .filter(Boolean)
-    : [token.value]
+    ? splitList(token.value).map((part) =>
+        part.length > 1 && part.startsWith('"') && part.endsWith('"')
+          ? { value: part.slice(1, -1), genau: true }
+          : { value: part, genau: false },
+      )
+    : [{ value: token.value, genau: token.genau }]
+
+export const valuesOf = (token: { key: CriterionKey; value: string; genau: boolean }): string[] =>
+  partsOf(token).map((part) => part.value)
 
 const KEY_AT = /^([\p{L}]+):/u
 const isSpace = (char: string | undefined): boolean => char !== undefined && /\s/.test(char)
@@ -264,6 +309,27 @@ export function parse(query: string): Token[] {
     while (end < length && !isSpace(query[end])) end += 1
     return { value: query.slice(at, end), genau: false, end }
   }
+  /** Eine Aufzählung mit Anführungszeichen: «"Lokale Ordner",Firma»; sonst null */
+  const readList = (at: number) => {
+    let end = at
+    while (end < length && !isSpace(query[end])) {
+      if (query[end] !== '"') {
+        end += 1
+        continue
+      }
+      const close = query.indexOf('"', end + 1)
+      end = close < 0 ? length : close + 1
+    }
+    const raw = query.slice(at, end)
+    return raw.includes('"') && splitList(raw).length > 1 ? { value: raw, genau: false, end } : null
+  }
+  const skipSpace = (from: number) => {
+    let next = from
+    while (next < length && isSpace(query[next])) next += 1
+    return next
+  }
+  /** Länge von «nicht» oder «not» an dieser Stelle, sonst 0 */
+  const notAt = (from: number) => NOT_AT.exec(query.slice(from, from + 6))?.[0].length ?? 0
   let at = 0
   while (at < length) {
     if (isSpace(query[at])) {
@@ -271,27 +337,50 @@ export function parse(query: string): Token[] {
       continue
     }
     const start = at
-    const isOff = query[at] === OFF_MARK && keyAt(at + 1) !== null
-    if (isOff) at += 1
+    let isOff = false
+    if (query[at] === OFF_MARK) {
+      const word = notAt(at + 1)
+      isOff = keyAt(word ? skipSpace(at + 1 + word) : at + 1) !== null
+      if (isOff) at += 1
+    }
+    let nicht = false
+    const word = notAt(at)
+    if (word) {
+      const next = skipSpace(at + word)
+      // «nicht» am Ende wartet auf sein Stück und sucht selbst nichts
+      if (next >= length) break
+      nicht = true
+      at = next
+    }
     const found = keyAt(at)
+    const piece = at
     if (!found) {
-      const word = read(at)
-      out.push({ kind: 'wort', value: word.value, genau: word.genau, start, end: word.end })
-      at = word.end
+      const text = read(at)
+      out.push({
+        kind: 'wort',
+        value: text.value,
+        genau: text.genau,
+        nicht,
+        start,
+        at: piece,
+        end: text.end,
+      })
+      at = text.end
       continue
     }
     let next = at + found.length
     while (next < length && query[next] === ' ') next += 1
     if (next >= length) {
-      out.push({ kind: 'offen', key: found.key, value: '', start, end: length })
+      out.push({ kind: 'offen', key: found.key, value: '', start, at: piece, end: length })
       break
     }
     if (keyAt(next)) {
-      out.push({ kind: 'offen', key: found.key, value: '', start, end: at + found.length })
+      const end = at + found.length
+      out.push({ kind: 'offen', key: found.key, value: '', start, at: piece, end })
       at = next
       continue
     }
-    const value = read(next)
+    const value = (LIST_KEYS.has(found.key) ? readList(next) : null) ?? read(next)
     // Ein Datum darf aus mehreren Wörtern bestehen: «letzte woche», «märz 2025», «1.3. bis 5.3.»
     if (DATE_KEYS.has(found.key) && !value.genau) {
       const ends = [value.end]
@@ -316,7 +405,9 @@ export function parse(query: string): Token[] {
       key: found.key,
       value: value.value,
       genau: value.genau,
+      nicht,
       start,
+      at: piece,
       end: value.end,
     })
     at = value.end
@@ -327,9 +418,27 @@ export function parse(query: string): Token[] {
 /** Wert so schreiben, dass er ein Stück bleibt */
 export const quote = (value: string): string => (/\s/.test(value) ? `"${value}"` : value)
 
+/** Ein Wert in einer Aufzählung: Auch ein Komma darin braucht Anführungszeichen */
+const listItem = (part: Part): string =>
+  part.genau || /[\s,]/.test(part.value) ? `"${part.value}"` : part.value
+
 /** Ein Datum bleibt ohne Anführungszeichen: «datum:letzte woche» liest sich wie getippt */
 export const criterionText = (key: CriterionKey, value: string): string =>
-  `${key}:${DATE_KEYS.has(key) ? value : quote(value)}`
+  `${key}:${DATE_KEYS.has(key) ? value : LIST_KEYS.has(key) ? listItem({ value, genau: false }) : quote(value)}`
+
+/** Ein Stück als ausschliessendes: «nicht von:mira» */
+export const exclude = (piece: string): string => `${NOT_WORD} ${piece}`
+
+/** Kehrt ein Stück um oder wieder zurück; es bleibt an seinem Platz */
+export function negate(
+  query: string,
+  token: { kind: Token['kind']; nicht?: boolean; start: number },
+): string {
+  const at = token.start + (token.kind === 'aus' ? OFF_MARK.length : 0)
+  const head = query.slice(0, at)
+  const rest = query.slice(at)
+  return token.nicht ? head + rest.replace(/^\S+\s+/, '') : `${head}${NOT_WORD} ${rest}`
+}
 
 const tidy = (query: string): string => query.replace(/\s+/g, ' ').trimStart()
 
@@ -385,22 +494,37 @@ export const switchOff = (query: string, token: { kind: Token['kind']; start: nu
     ? query.slice(0, token.start) + query.slice(token.start + OFF_MARK.length)
     : query.slice(0, token.start) + OFF_MARK + query.slice(token.start)
 
-/** Setzt das Kriterium, oder löst es, wenn es schon da ist: ein Schalter kennt nur «da» oder «weg» */
+/**
+ * Setzt das Kriterium, oder löst es, wenn es schon da ist: ein Schalter kennt nur «da» oder «weg».
+ * Die Stücke der Eingabe gelten zusammen; ein weiterer Wert desselben Kriteriums kommt darum in
+ * dasselbe Stück («art:mail,termin»), wo er wahlweise gilt.
+ */
 export function toggle(query: string, key: CriterionKey, value: string): string {
+  const write = (token: { start: number; end: number }, parts: Part[]) =>
+    `${query.slice(0, token.start)}${key}:${parts.map(listItem).join(',')}${query.slice(token.end)}`
+  let host: { start: number; end: number; parts: Part[] } | null = null
   for (const token of parse(query)) {
     if (token.kind === 'wort' || token.kind === 'offen' || token.key !== key) continue
-    const values = valuesOf(token)
+    const parts = partsOf(token)
+    const isOnly = parts.length === 1 && sameValue(key, parts[0]?.value ?? '', value)
     if (token.kind === 'aus') {
       // Ein ausgeschaltetes Kriterium mit genau diesem Wert wird wieder eingeschaltet
-      if (values.length === 1 && sameValue(key, values[0] ?? '', value))
-        return switchOff(query, token)
+      if (isOnly) return switchOff(query, token)
       continue
     }
-    if (!values.some((each) => sameValue(key, each, value))) continue
-    const rest = values.filter((each) => !sameValue(key, each, value))
-    if (!rest.length) return without(query, token)
-    return `${query.slice(0, token.start)}${key}:${rest.join(',')}${query.slice(token.end)}`
+    if (token.nicht) {
+      // Ein ausschliessendes mit genau diesem Wert wird wieder ein gewöhnliches
+      if (isOnly) return negate(query, token)
+      continue
+    }
+    if (!parts.some((each) => sameValue(key, each.value, value))) {
+      host ??= { start: token.start, end: token.end, parts }
+      continue
+    }
+    const rest = parts.filter((each) => !sameValue(key, each.value, value))
+    return rest.length ? write(token, rest) : without(query, token)
   }
+  if (host && LIST_KEYS.has(key)) return write(host, [...host.parts, { value, genau: false }])
   return append(query, criterionText(key, value))
 }
 

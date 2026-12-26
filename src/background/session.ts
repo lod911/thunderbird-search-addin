@@ -4,6 +4,7 @@ import {
   arrange,
   type Entry,
   facets,
+  filterEntries,
   type Hits,
   type Row,
   reasons,
@@ -36,8 +37,16 @@ export class Session {
     const hits = index.search(params.query, { fz: params.fz, now: Date.now() }, this.hits)
     this.hits = hits
     this.params = params
-    this.rows = arrange(hits, index, params.sort, params.group, new Set(params.closed))
+    this.rows = arrange(
+      hits,
+      index,
+      params.sort,
+      params.group,
+      new Set(params.closed),
+      params.filter,
+    )
     const shown = hits.fallback ? hits.fallback.entries : hits.hits
+    const left = filterEntries(shown, params.filter)
     const counts: Partial<Record<Art, number>> = {}
     for (const entry of shown) counts[entry.doc.art] = (counts[entry.doc.art] ?? 0) + 1
 
@@ -57,6 +66,7 @@ export class Session {
     return {
       query: params.query,
       total: shown.length,
+      ...(left === shown ? {} : { filtered: left.length }),
       counts,
       rowCount: this.rows.length,
       rows: await this.window(0, params.count),

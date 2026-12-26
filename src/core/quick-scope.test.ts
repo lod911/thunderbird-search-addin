@@ -3,7 +3,7 @@ import { quickQuery, quickScope, quickTitle } from './quick-scope'
 
 const params = (text: string) => new URLSearchParams(text)
 
-describe('quickScope: der Bereich, in dem «Direkt suchen» beginnt', () => {
+describe('quickScope: der Bereich, in dem «Direkt Suche» beginnt', () => {
   it('liest Bereich und Namen aus der Adresse des Fensters', () => {
     expect(quickScope(params('in=calendar&label=Linus-Kalender'))).toEqual({
       area: 'calendar',
@@ -26,8 +26,8 @@ describe('quickScope: der Bereich, in dem «Direkt suchen» beginnt', () => {
 
 describe('quickTitle und quickQuery', () => {
   it('der Titel nennt den Bereich oder «überall»', () => {
-    expect(quickTitle({ area: 'mail', label: 'Mail' })).toBe('Direkt suchen in Mail')
-    expect(quickTitle(null)).toBe('Direkt suchen überall')
+    expect(quickTitle({ area: 'mail', label: 'Mail' })).toBe('Direkt Suche in Mail')
+    expect(quickTitle(null)).toBe('Direkt Suche überall')
   })
 
   it('die Suche bekommt den Bereich als Kriterium vorangestellt', () => {

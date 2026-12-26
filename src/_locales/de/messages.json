@@ -3,7 +3,7 @@
   "extensionDescription": {
     "message": "Durchsucht ganz Thunderbird an einem Ort: Mails, Termine, Aufgaben, Kontakte und Anhänge samt Inhalt. Schnell, mit Kriterien zum Eingrenzen, und alles bleibt auf deinem Gerät."
   },
-  "commandQuick": { "message": "Direkt suchen" },
+  "commandQuick": { "message": "Direkt Suche" },
   "commandSearch": { "message": "Suche im Tab öffnen" },
   "commandNewTab": { "message": "Neuer Such-Tab" },
   "tabTitle": { "message": "Suche" },

@@ -1,5 +1,5 @@
-// Linus-Suche im echten Thunderbird: die drei Teile in der oberen Leiste, das Ausblenden von
-// Thunderbirds eigener Suche, die Taste für «Direkt suchen» und was ein Treffer dort tut.
+// Linus-Suche im echten Thunderbird: die Knöpfe in der oberen Leiste, das Ausblenden von
+// Thunderbirds eigener Suche, die Taste für «Direkt Suche» und was ein Treffer dort tut.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { addAll } from './data'
 import { KEY, SearchClient, sleep } from './search-client'
@@ -36,11 +36,29 @@ const toggle = async (label: string, section = 'Bedienung') => {
   await sleep(300)
 }
 
+const QUICK_ITEM = 'ext-direkt-suche.search-addin@lod911'
+const SEARCH_ITEM = 'ext-suche.search-addin@lod911'
+
 describe('Linus-Suche in Thunderbirds oberer Leiste', () => {
-  it('zeigt Suchfeld, «Direkt suchen» und «Suche»', async () => {
-    await client.waitFor('Leiste', async () => (await client.toolbarParts()).length === 3)
-    expect(await client.toolbarParts()).toEqual(['field', 'quick', 'search'])
+  it('zeigt «Direkt Suche» und «Suche» als Elemente der Leiste, kein Suchfeld', async () => {
+    await client.waitFor('Leiste', async () => (await client.toolbarParts()).length === 2)
     await client.screenshot('50-leiste.png')
+    expect(await client.toolbarParts()).toEqual(['quick', 'search'])
+    expect(await client.toolbarLabels()).toEqual(['Direkt Suche', 'Suche'])
+    expect(await client.isVisible('#linus-suche-bar')).toBe(false)
+    // Ohne Bildschirm zeichnet Thunderbird die Leiste weiss auf weiss, auch den eigenen
+    // Menüknopf. Darum zählt hier: dieselbe Schriftfarbe und Grösse wie Thunderbirds Knöpfe.
+    const look = await client.chrome<{ own: string[]; theirs: string; heights: number[] }>(`
+      const doc = mainWindow().document;
+      const style = (element) => mainWindow().getComputedStyle(element);
+      const buttons = [...doc.querySelectorAll('#unifiedToolbarContent button[data-linus-suche]')];
+      return {
+        own: buttons.map((button) => style(button).color),
+        theirs: style(doc.querySelector('#unifiedToolbar .button-appmenu, #button-appmenu')).color,
+        heights: buttons.map((button) => Math.round(button.getBoundingClientRect().height)),
+      };`)
+    expect(look.own).toEqual([look.theirs, look.theirs])
+    expect(Math.min(...look.heights)).toBeGreaterThan(20)
   })
 
   it('der Knopf «Suche» öffnet die grosse Suche als Tab, dort, wo man steht', async () => {
@@ -53,32 +71,42 @@ describe('Linus-Suche in Thunderbirds oberer Leiste', () => {
     await closeSearchTabs()
   })
 
-  it('der Knopf «Direkt suchen» öffnet das kleine Fenster', async () => {
+  it('der Knopf «Direkt Suche» öffnet das kleine Fenster', async () => {
     await client.showFolder('Archiv')
     await client.clickToolbarButton('quick')
-    await client.waitFor('Direkt suchen', () => client.isQuickOpen())
+    await client.waitFor('Direkt Suche', () => client.isQuickOpen())
     await client.closeQuick()
     await client.waitFor('zu', async () => !(await client.isQuickOpen()))
   })
 
-  it('ein Klick ins Suchfeld öffnet «Direkt suchen» ebenfalls', async () => {
-    await client.clickToolbarButton('field')
-    await client.waitFor('Direkt suchen', () => client.isQuickOpen())
-    await client.closeQuick()
-    await client.waitFor('zu', async () => !(await client.isQuickOpen()))
+  it('beide stehen unter «Anpassen …» in jedem Bereich zur Wahl', async () => {
+    for (const space of ['mail', 'calendar', 'tasks', 'addressbook']) {
+      const choices = await client.toolbarChoices(space)
+      expect(choices).toContain(QUICK_ITEM)
+      expect(choices).toContain(SEARCH_ITEM)
+    }
+    const shown = await client.customizeLabels()
+    expect(shown.placed.sort()).toEqual(['Direkt Suche', 'Suche'])
+    expect(shown.hasButtons).toBe(true)
   })
 
-  it('jeder der drei Teile lässt sich einzeln ausblenden', async () => {
-    await openSettings()
-    await toggle('Suchfeld «Direkt suchen» zeigen', 'Obere Leiste')
-    await client.waitFor('ohne Feld', async () => (await client.toolbarParts()).length === 2)
-    expect(await client.toolbarParts()).toEqual(['quick', 'search'])
-    await toggle('Knopf «Direkt suchen» zeigen', 'Obere Leiste')
-    await client.waitFor('ohne Knopf', async () => (await client.toolbarParts()).length === 1)
+  it('lassen sich je Bereich einzeln entfernen und umstellen', async () => {
+    await client.showFolder('Archiv')
+    await client.setToolbarItems('mail', ['spacer', SEARCH_ITEM, 'search-bar', 'spacer'])
+    await client.waitFor('nur Suche', async () => (await client.toolbarParts()).length === 1)
     expect(await client.toolbarParts()).toEqual(['search'])
-    await toggle('Suchfeld «Direkt suchen» zeigen', 'Obere Leiste')
-    await toggle('Knopf «Direkt suchen» zeigen', 'Obere Leiste')
-    await client.waitFor('wieder alle', async () => (await client.toolbarParts()).length === 3)
+
+    await client.setToolbarItems('mail', [SEARCH_ITEM, 'spacer', 'search-bar', QUICK_ITEM])
+    await client.waitFor('umgestellt', async () => (await client.toolbarParts()).length === 2)
+    expect(await client.toolbarParts()).toEqual(['search', 'quick'])
+    expect(await client.clickToolbarButton('quick')).toBe(true)
+    await client.waitFor('Direkt Suche', () => client.isQuickOpen())
+    await client.closeQuick()
+    await client.waitFor('zu', async () => !(await client.isQuickOpen()))
+
+    await client.setToolbarItems('mail', null)
+    await client.waitFor('wie zu Beginn', async () => (await client.toolbarParts()).length === 2)
+    expect(await client.toolbarParts()).toEqual(['quick', 'search'])
   })
 })
 
@@ -112,15 +140,15 @@ describe('Thunderbirds eigene Suche ausblenden', () => {
 })
 
 describe('Strg+Umschalt+Leertaste', () => {
-  it('öffnet «Direkt suchen» auch, wenn eine Mail gewählt ist, und lässt die Auswahl stehen', async () => {
+  it('öffnet «Direkt Suche» auch, wenn eine Mail gewählt ist, und lässt die Auswahl stehen', async () => {
     const subject = await client.selectFirstMail('Archiv')
     await client.keys([' '], [KEY.control, KEY.shift])
-    await client.waitFor('Direkt suchen', () => client.isQuickOpen())
+    await client.waitFor('Direkt Suche', () => client.isQuickOpen())
     expect(await client.selectedMail()).toBe(`Archiv: ${subject}`)
   })
 
   it('nennt den Bereich, in dem gesucht wird: bei den Mails «in Mail»', async () => {
-    expect(await client.quickTitle()).toBe('Direkt suchen in Mail')
+    expect(await client.quickTitle()).toBe('Direkt Suche in Mail')
     await client.inQuick(async () => {
       await client.waitFor('Eingabe', async () => (await client.count('input')) > 0)
       expect((await client.texts('.scope')).join('')).toContain('in Mail')
@@ -135,7 +163,7 @@ describe('Strg+Umschalt+Leertaste', () => {
       await client.click('.scope button')
       await client.waitForText('.found .all', 'Alle 5 Treffer')
     })
-    expect(await client.quickTitle()).toBe('Direkt suchen überall')
+    expect(await client.quickTitle()).toBe('Direkt Suche überall')
     await client.closeQuick()
     await client.waitFor('zu', async () => !(await client.isQuickOpen()))
   })
@@ -147,20 +175,20 @@ describe('Strg+Umschalt+Leertaste', () => {
       async () => (await client.currentTab()).mode === 'addressBookTab',
     )
     await client.keys([' '], [KEY.control, KEY.shift])
-    await client.waitFor('Direkt suchen', () => client.isQuickOpen())
-    expect(await client.quickTitle()).toBe('Direkt suchen in Adressbuch')
+    await client.waitFor('Direkt Suche', () => client.isQuickOpen())
+    expect(await client.quickTitle()).toBe('Direkt Suche in Adressbuch')
     await client.closeQuick()
     await client.waitFor('zu', async () => !(await client.isQuickOpen()))
     await client.chrome(`tabmail().closeTab(tabmail().currentTabInfo);`)
   })
 })
 
-describe('Treffer von «Direkt suchen»', () => {
+describe('Treffer von «Direkt Suche»', () => {
   it('Enter wählt die Mail in ihrem Ordner und öffnet sie nicht', async () => {
     await client.showFolder('Projekte')
     const tabsBefore = await client.chrome<number>(`return tabmail().tabInfo.length;`)
     await client.clickToolbarButton('quick')
-    await client.waitFor('Direkt suchen', () => client.isQuickOpen())
+    await client.waitFor('Direkt Suche', () => client.isQuickOpen())
     await client.inQuick(async () => {
       await client.waitFor('Eingabe', async () => (await client.count('input')) > 0)
       await client.fill('input', 'rechnung 2025')

@@ -171,3 +171,82 @@ kbd {
   color: var(--dim);
   white-space: nowrap;
 }
+/* Schalter unter dem Suchfeld; der Such-Tab und die Direkt Suche zeigen dieselben */
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 12px 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--chip);
+  border: 1px solid var(--acc);
+  border-radius: 13px;
+  padding: 1px 3px 1px 10px;
+  max-width: 100%;
+}
+.chip.scope {
+  border-style: dashed;
+}
+.chip.bad {
+  background: var(--warnbg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.chip .gone {
+  background: var(--warnbg);
+  color: var(--warn);
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.chip .x,
+.chip .sw,
+.chip .neg {
+  min-height: 20px;
+  padding: 0 3px;
+  border-radius: 10px;
+}
+.chip:has(.sw),
+.chip:has(.neg) {
+  padding-left: 3px;
+}
+.chip .sw,
+.chip .neg {
+  color: var(--dim);
+}
+/* Ausschliessend: eigene Farbe, «nicht» davor. Der Knopf zum Umkehren zeigt sich sonst erst
+   beim Überfahren, damit die Schalter ruhig bleiben. */
+.chip .neg {
+  opacity: 0.45;
+}
+.chip:hover .neg,
+.chip .neg:focus-visible,
+.chip.not .neg {
+  opacity: 1;
+}
+.chip.not {
+  border-color: var(--not, #d1242f);
+  background: color-mix(in srgb, var(--not, #d1242f) 10%, transparent);
+}
+.chip.not .nw,
+.chip.not .neg {
+  color: var(--not, #d1242f);
+}
+/* Ausgeschaltet: bleibt lesbar stehen, durchgestrichen und in eigener Farbe */
+.chip.off {
+  background: none;
+  border-style: dotted;
+  border-color: var(--off, var(--dim));
+  color: var(--off, var(--dim));
+}
+.chip.off .what {
+  text-decoration: line-through;
+}
+.chip.off .dim,
+.chip.off .sw {
+  color: inherit;
+}

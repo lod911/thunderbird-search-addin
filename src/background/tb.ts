@@ -9,6 +9,8 @@ export interface TbFolder {
   /** Manifest V2 */
   type?: string
   specialUse?: string[]
+  /** Gespeicherte Suche, auch «Gruppierte Ordner» und Schlagwort-Ordner */
+  isVirtual?: boolean
   subFolders?: TbFolder[]
 }
 
@@ -93,30 +95,25 @@ export type Place =
   | { kind: 'tasks' }
   | { kind: 'addressbook' }
 
-/** Der Bereich für «Direkt suchen»; `label` leer: überall */
+/** Der Bereich für «Direkt Suche»; `label` leer: überall */
 export interface QuickPlace {
   area: 'mail' | 'calendar' | 'tasks' | 'addressbook' | 'all'
   label: string
 }
 
 export interface QuickDetails extends QuickPlace {
-  source: 'key' | 'field' | 'button'
-  /** Wo das Suchfeld der oberen Leiste am Bildschirm steht */
-  anchor?: { left: number; top: number; width: number }
+  source: 'key' | 'button'
 }
 
 /** Was das Experiment am Hauptfenster einrichtet */
 export interface ChromeOptions {
   takeCtrlF: boolean
   forceQuickKey: boolean
-  /** Das Kürzel für «Direkt suchen», wie Thunderbird es führt, etwa «Ctrl+Shift+Space» */
+  /** Das Kürzel für «Direkt Suche», wie Thunderbird es führt, etwa «Ctrl+Shift+Space» */
   quickKey: string
   hideSearchBar: boolean
   hideQuickFilter: boolean
   hideSearchMenus: boolean
-  showQuickField: boolean
-  showQuickButton: boolean
-  showSearchButton: boolean
 }
 
 interface TbEvent<Listener> {

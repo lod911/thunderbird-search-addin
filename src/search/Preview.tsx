@@ -8,7 +8,15 @@ import type { Doc } from '../core/types'
 import type { ActionName, Detail, MailView, SearchResult } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import { markRanges, safeMailDocument } from '../ui/mail-frame'
-import { ArtIcon, formatLong, formatSize, Icon, type IconName, Marked } from '../ui/parts'
+import {
+  ArtIcon,
+  formatCount,
+  formatLong,
+  formatSize,
+  Icon,
+  type IconName,
+  Marked,
+} from '../ui/parts'
 import { type Refinement, refinements } from './state'
 
 export interface Action {
@@ -267,6 +275,8 @@ export function Preview({ client, detail, result, markColor, onRefine, onAct }: 
   const textNeedles = needlesOf(result, 'text', ...(doc.art === 'mail' ? ['ort'] : []))
   const view = canFormat && shown?.key === doc.key ? shown.view : null
   const openFile = (part: string) => onAct('open', attachmentKey(doc.key, part))
+  const files = doc.dateien ?? []
+  const filesSize = files.reduce((sum, file) => sum + (file.size || 0), 0)
 
   const onMouseUp = () => {
     const selection = window.getSelection()
@@ -352,31 +362,6 @@ export function Preview({ client, detail, result, markColor, onRefine, onAct }: 
               </>
             ),
           )}
-          {doc.dateien?.length ? (
-            <>
-              <dt>Anhänge</dt>
-              <dd>
-                {doc.dateien.map((file) => (
-                  <button
-                    type="button"
-                    class="file flat"
-                    key={file.part + file.n}
-                    title="Doppelklick öffnet den Anhang; mit Linus-Mail-Viewer über Thunderbird gelegt"
-                    onDblClick={() => openFile(file.part)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') openFile(file.part)
-                    }}
-                  >
-                    <Icon name="anhang" />
-                    <span class="cut">
-                      <Marked text={file.n} needles={needlesOf(result, 'anhang')} />
-                    </span>
-                    <span class="dim">{formatSize(file.size)}</span>
-                  </button>
-                ))}
-              </dd>
-            </>
-          ) : null}
           {doc.mailTitel ? (
             <>
               <dt>In der Mail</dt>
@@ -447,6 +432,36 @@ export function Preview({ client, detail, result, markColor, onRefine, onAct }: 
           </button>
         ) : null}
       </div>
+      {/* Die Anhänge stehen unten wie in Thunderbirds Nachrichtenfenster und rollen nicht mit */}
+      {files.length ? (
+        <footer class="files">
+          <div class="sum">
+            <Icon name="anhang" />
+            {files.length === 1 ? '1 Anhang' : `${formatCount(files.length)} Anhänge`}
+            {filesSize ? ` · ${formatSize(filesSize)}` : ''}
+          </div>
+          <div class="list">
+            {files.map((file) => (
+              <button
+                type="button"
+                class="file flat"
+                key={file.part + file.n}
+                title="Doppelklick öffnet den Anhang; mit Linus-Mail-Viewer über Thunderbird gelegt"
+                onDblClick={() => openFile(file.part)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') openFile(file.part)
+                }}
+              >
+                <Icon name="anhang" />
+                <span class="cut">
+                  <Marked text={file.n} needles={needlesOf(result, 'anhang')} />
+                </span>
+                <span class="dim">{formatSize(file.size)}</span>
+              </button>
+            ))}
+          </div>
+        </footer>
+      ) : null}
     </aside>
   )
 }

@@ -1,7 +1,14 @@
 // Vorschlagsmenü unter dem Suchfeld: Kriterien, ihre möglichen Werte und die letzten Suchen.
 import type { Vocabulary } from './engine'
 import { fold, rank } from './fuzzy'
-import { CRITERIA, CRITERION_KEYS, type CriterionKey, criterionText, parse } from './query'
+import {
+  CRITERIA,
+  CRITERION_KEYS,
+  type CriterionKey,
+  criterionText,
+  NOT_WORD,
+  parse,
+} from './query'
 import { ART_NAME, type Art } from './types'
 
 export interface Suggestion {
@@ -96,6 +103,14 @@ function valuesOf(key: CriterionKey, typed: string, vocab: Vocabulary): [string,
   }
 }
 
+/** «nicht» vor einem Kriterium oder Wort nimmt dessen Treffer weg */
+const NOT = {
+  group: 'Verknüpfen',
+  text: NOT_WORD,
+  hint: 'schliesst aus, was danach steht: nicht von:mira · nicht rechnung (englisch: not)',
+  insert: `${NOT_WORD} `,
+}
+
 /**
  * @param all Auf Verlangen (Strg+Leertaste): alle Kriterien und «Enger suchen» zu den Wörtern der
  *   Eingabe, auch wenn gerade nichts getippt wird
@@ -149,6 +164,7 @@ export function suggest(
         whole,
       })
     }
+    out.push({ ...NOT, start: 0, end: 0 })
     for (const key of CRITERION_KEYS) {
       if (key === 'konversation') continue
       const hint = `${CRITERIA[key].hint} · ${arts(key)}`
@@ -169,7 +185,7 @@ export function suggest(
         group: `${CRITERIA[token.key].label}: mögliche Werte`,
         text,
         hint,
-        start: token.start,
+        start: token.at,
         end: token.end,
         insert: `${text} `,
       })
@@ -177,9 +193,13 @@ export function suggest(
     if (out.length || !all) return out
   }
   if (all) {
-    for (const word of tokens) if (word.kind === 'wort' && !word.genau) narrowBy(word)
+    for (const word of tokens) {
+      if (word.kind === 'wort' && !word.genau && !word.nicht)
+        narrowBy({ value: word.value, start: word.at, end: word.end })
+    }
     // Das Kriterium kommt an die Stelle des Cursors, mit Abstand zum Wort davor
     const lead = caret > 0 && !/\s/.test(query.charAt(caret - 1)) ? ' ' : ''
+    out.push({ ...NOT, start: caret, end: caret, insert: `${lead}${NOT.insert}` })
     for (const key of CRITERION_KEYS) {
       if (key === 'konversation') continue
       out.push({
@@ -204,12 +224,16 @@ export function suggest(
       group: 'Kriterien',
       text: `${key}:`,
       hint: `${CRITERIA[key].hint} · ${arts(key)}`,
-      start: token.start,
+      start: token.at,
       end: token.end,
       insert: `${key}:`,
     })
   }
-  narrowBy(token)
+  if (!token.nicht) {
+    if (['nicht', 'not'].some((name) => name.startsWith(typed)))
+      out.push({ ...NOT, start: token.at, end: token.end })
+    narrowBy({ value: token.value, start: token.at, end: token.end })
+  }
   return out
 }
 

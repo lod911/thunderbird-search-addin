@@ -85,14 +85,14 @@
         "name": "setChrome",
         "type": "function",
         "async": true,
-        "description": "Was Linus-Suche an Thunderbirds Hauptfenster einrichtet: Tasten, die drei Teile in der oberen Leiste, ausgeblendete Teile von Thunderbirds eigener Suche.",
+        "description": "Was Linus-Suche an Thunderbirds Hauptfenster einrichtet: Tasten und ausgeblendete Teile von Thunderbirds eigener Suche.",
         "parameters": [{ "name": "options", "type": "any" }]
       },
       {
         "name": "quickPlace",
         "type": "function",
         "async": true,
-        "description": "Der Bereich, in dem der User steht, für «Direkt suchen»: Mail, Kalender, Aufgaben, Adressbuch oder überall.",
+        "description": "Der Bereich, in dem der User steht, für «Direkt Suche»: Mail, Kalender, Aufgaben, Adressbuch oder überall.",
         "parameters": []
       }
     ],
@@ -100,7 +100,7 @@
       {
         "name": "onQuick",
         "type": "function",
-        "description": "«Direkt suchen» ist verlangt: über die Taste, das Suchfeld oder den Knopf in der oberen Leiste.",
+        "description": "«Direkt Suche» ist verlangt: über die Taste oder den Knopf in der oberen Leiste.",
         "parameters": [{ "name": "details", "type": "any" }]
       },
       {

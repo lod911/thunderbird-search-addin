@@ -39,6 +39,30 @@ body {
   padding: 2px;
   border-radius: 999px;
 }
+/* Vorschläge beim Tippen: Kriterien und ihre Werte; Tab nimmt den ersten */
+.offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.offers.all {
+  max-height: 96px;
+  overflow: auto;
+}
+.offers button {
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+.quick .chips {
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--line);
+}
 .found {
   flex: 1;
   min-height: 0;

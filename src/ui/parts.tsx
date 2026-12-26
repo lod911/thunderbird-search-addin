@@ -1,5 +1,6 @@
 // Kleine Bausteine für Suchseite und Schnellfeld: Symbole, hervorgehobener Text, Datum, Grösse.
 import type { ComponentChildren } from 'preact'
+import { formatDate, formatSize, formatTime } from '../core/format'
 import { type Needle, type Piece, pieces } from '../core/fuzzy'
 import type { Art, Doc } from '../core/types'
 
@@ -41,6 +42,8 @@ const PATHS = {
   cmd: 'M4.200 6.700l3.300 3.300-3.300 3.300M10 13.300h5.800',
   list: 'M7.500 5h9M7.500 10h9M7.500 15h9M3.500 5h.010M3.500 10h.010M3.500 15h.010',
   play: 'M6 4.500l9 5.500-9 5.500z',
+  /** Ausschliessen: Kreis mit Querstrich */
+  not: 'M10 16.500a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM5.400 14.600l9.200-9.200',
 } as const
 
 export type IconName = keyof typeof PATHS
@@ -106,18 +109,7 @@ export function Marked({ text, needles }: { text: string; needles: readonly Need
   )
 }
 
-const two = (value: number): string => String(value).padStart(2, '0')
-
-export const formatDate = (ms: number): string => {
-  if (!ms) return ''
-  const date = new Date(ms)
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)}.${date.getFullYear()}`
-}
-
-export const formatTime = (ms: number): string => {
-  const date = new Date(ms)
-  return `${two(date.getHours())}:${two(date.getMinutes())}`
-}
+export { formatDate, formatSize, formatTime }
 
 const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag']
 
@@ -127,13 +119,6 @@ export const formatLong = (ms: number): string => {
   const date = new Date(ms)
   const time = date.getHours() || date.getMinutes() ? `, ${formatTime(ms)}` : ''
   return `${WEEKDAYS[date.getDay()]}, ${formatDate(ms)}${time}`
-}
-
-export const formatSize = (bytes: number): string => {
-  if (!bytes) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
 }
 
 /** 1'234 */

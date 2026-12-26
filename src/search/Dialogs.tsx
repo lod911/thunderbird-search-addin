@@ -121,6 +121,9 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
               Text fehlt noch bei {formatCount(status.textMissing)} Mails · Inhalt fehlt bei{' '}
               {formatCount(status.filesMissing)} Anhängen
               {status.failed ? ` · nicht lesbar: ${formatCount(status.failed)}` : ''}
+              {status.failedFolders
+                ? ` · ${formatCount(status.failedFolders)} Ordner nicht gelesen`
+                : ''}
             </span>
           ) : null}
         </p>
@@ -143,8 +146,8 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
           </button>
           <button
             type="button"
-            title="Versucht noch einmal, was sich nicht lesen liess"
-            disabled={!status?.failed}
+            title="Versucht noch einmal, was sich nicht lesen liess: Mails, Anhänge und ganze Ordner"
+            disabled={!status?.failed && !status?.failedFolders}
             onClick={() => void client.call('control', { what: 'retry' })}
           >
             Nicht Lesbares erneut versuchen
@@ -160,16 +163,24 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
                 <th>Stand</th>
                 <th class="num">Fortschritt</th>
                 <th>Gerade</th>
-                <th class="num" title="Mails und Anhänge, die sich nicht lesen liessen">
+                <th class="num" title="Mails, Anhänge und Ordner, die sich nicht lesen liessen">
                   Nicht lesbar
                 </th>
               </tr>
             </thead>
             <tbody>
               {accounts.map((account) => (
-                <tr key={account.id} class={account.phase === 'fehler' ? 'warn' : ''}>
+                <tr
+                  key={account.id}
+                  class={account.phase === 'fehler' || account.failedFolders.length ? 'warn' : ''}
+                >
                   <td>{account.name}</td>
-                  <td>{PHASE_TEXT[account.phase]}</td>
+                  <td>
+                    {PHASE_TEXT[account.phase]}
+                    {account.phase === 'fertig' && account.failedFolders.length
+                      ? ', mit Lücken'
+                      : ''}
+                  </td>
                   <td class="num">
                     {account.total
                       ? `${formatCount(account.done)} von ${formatCount(account.total)}`
@@ -186,7 +197,23 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
                     ) : null}
                     {account.note ? <div class="warn">{account.note}</div> : null}
                   </td>
-                  <td class="num">{account.failed ? formatCount(account.failed) : ''}</td>
+                  <td
+                    class="num"
+                    title={
+                      account.failedFolders.length
+                        ? `Nicht gelesene Ordner: ${account.failedFolders.join(', ')}`
+                        : undefined
+                    }
+                  >
+                    {[
+                      account.failed ? formatCount(account.failed) : '',
+                      account.failedFolders.length
+                        ? `${formatCount(account.failedFolders.length)} Ordner`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </td>
                 </tr>
               ))}
               {accounts.length ? null : (

@@ -36,6 +36,7 @@ const account = (over: Partial<AccountStatus>): AccountStatus => ({
   current: '',
   since: Date.now(),
   failed: 0,
+  failedFolders: [],
   ...over,
 })
 
@@ -46,6 +47,7 @@ const status = (accounts: AccountStatus[]): Status => ({
   textMissing: 7880,
   filesMissing: 4,
   failed: 0,
+  failedFolders: accounts.reduce((sum, each) => sum + each.failedFolders.length, 0),
   version: 1,
 })
 
@@ -117,6 +119,25 @@ describe('Abgleich im Einzelnen', () => {
       account({ id: 'account2', name: 'Privat', current: LONG }),
     ])
     expect(logTop(host)).toBe(before)
+  })
+
+  it('nennt bei einem fertigen Konto die Ordner, die nicht gelesen wurden', () => {
+    const host = mount()
+    show(host, [
+      account({ phase: 'fertig', done: 0, total: 0, failedFolders: ['Posteingang/Ablage', 'Alt'] }),
+      account({ id: 'account2', name: 'Privat', phase: 'fertig', done: 0, total: 0 }),
+    ])
+    const [first, second] = [...host.querySelectorAll('table.accounts tbody tr')]
+    expect(first?.children[1]?.textContent).toBe('fertig, mit Lücken')
+    expect(first?.classList.contains('warn')).toBe(true)
+    expect(first?.children[4]?.textContent).toBe('2 Ordner')
+    expect(first?.children[4]?.getAttribute('title')).toContain('Posteingang/Ablage')
+    expect(second?.children[1]?.textContent).toBe('fertig')
+    expect(host.querySelector('p.lead')?.textContent).toContain('2 Ordner nicht gelesen')
+    const retry = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('erneut versuchen'),
+    )
+    expect(retry?.disabled).toBe(false)
   })
 
   it('zeigt die Konten in einem Bereich mit eigenem Scrollbalken', () => {

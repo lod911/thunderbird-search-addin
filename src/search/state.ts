@@ -3,6 +3,7 @@
 import { parseAddress } from '../core/convert'
 import { extensionOf, type GroupKey } from '../core/engine'
 import { type CriterionKey, criterionText, MONTHS, parse, sameValue, valuesOf } from '../core/query'
+import { type ColumnId, cleanOrder, DEFAULT_ORDER } from '../core/table'
 import type { Doc } from '../core/types'
 import { formatDate } from '../ui/parts'
 
@@ -20,6 +21,16 @@ export const COLUMNS: { key: ColumnKey; label: string; title: string }[] = [
   { key: 'size', label: 'Grösse', title: 'Grösse der Mail oder des Anhangs' },
 ]
 
+const TITLE_COLUMN = {
+  key: 'titel',
+  label: 'Betreff / Titel',
+  title: 'Betreff, Titel, Name oder Dateiname',
+} as const
+
+/** Überschrift und Erklärung einer Spalte, auch des Betreffs */
+export const columnInfo = (id: ColumnId): { key: ColumnId; label: string; title: string } =>
+  COLUMNS.find((column) => column.key === id) ?? TITLE_COLUMN
+
 export interface Prefs {
   /** Auch im Fliesstext unscharf suchen (Standard aus, merkt sich) */
   fz: boolean
@@ -28,17 +39,23 @@ export interface Prefs {
   group: GroupKey
   columns: Record<ColumnKey, boolean>
   widths: Record<ColumnKey, number>
+  /** Alle Spalten von links nach rechts, auch die ausgeblendeten */
+  order: readonly ColumnId[]
+  /** Zeile unter dem Kopf, die je Spalte filtert */
+  filterRow: boolean
   preview: number
   facets: number
   closedFacets: string[]
 }
 
-const DEFAULT_PREFS: Prefs = {
+export const DEFAULT_PREFS: Prefs = {
   fz: false,
   details: true,
   group: '',
   columns: { wer: true, datum: true, konto: true, ordner: true, size: false },
   widths: { wer: 160, datum: 128, konto: 120, ordner: 130, size: 70 },
+  order: DEFAULT_ORDER,
+  filterRow: true,
   preview: 420,
   facets: 220,
   closedFacets: [],
@@ -64,6 +81,7 @@ export function loadPrefs(): Prefs {
     ...stored,
     columns: { ...DEFAULT_PREFS.columns, ...stored.columns },
     widths: { ...DEFAULT_PREFS.widths, ...stored.widths },
+    order: cleanOrder(stored.order),
   }
 }
 

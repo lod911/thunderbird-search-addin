@@ -99,6 +99,82 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
     )
   })
 
+  it('ein Ordner, der nicht antwortete, steht im Stand und im Schlusswort', async () => {
+    const fake = fakeTb([
+      {
+        id: 'a1',
+        name: 'Firma',
+        folders: [
+          { name: 'Stumm', mails: mails(2, 'Verloren') },
+          { name: 'Archiv', mails: mails(1, 'Alt') },
+        ],
+      },
+    ])
+    fake.silentFolders.add('Stumm')
+    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 4000)
+
+    const status = indexer.status()
+    expect(status.accounts[0]?.failedFolders).toEqual(['Stumm'])
+    expect(status.failedFolders).toBe(1)
+    const texts = indexer.log.list().map((entry) => entry.text)
+    expect(texts).not.toContain('Fertig: alles gelesen')
+    expect(texts).toContain('Fertig; nicht gelesen: Ordner Stumm')
+  })
+
+  it('«Nicht Lesbares erneut versuchen» liest auch den Ordner noch einmal', async () => {
+    const fake = fakeTb([
+      { id: 'a1', name: 'Firma', folders: [{ name: 'Stumm', mails: mails(2, 'Spät') }] },
+    ])
+    fake.silentFolders.add('Stumm')
+    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 4000)
+    expect(indexer.status().accounts[0]?.failedFolders).toEqual(['Stumm'])
+
+    fake.silentFolders.clear()
+    indexer.retryFailed()
+    await vi.advanceTimersByTimeAsync(4000)
+
+    expect(withText(indexer)).toEqual(['Spät 1', 'Spät 2'])
+    expect(indexer.status().accounts[0]?.failedFolders).toEqual([])
+    expect(indexer.log.list().at(-1)?.text).toBe('Fertig: alles gelesen')
+  })
+
+  it('liest einen Ordner, ohne Thunderbird je Mail nach Anhängen zu fragen', async () => {
+    const fake = fakeTb([
+      { id: 'a1', name: 'Firma', folders: [{ name: 'Ablage', mails: mails(3, 'Viel') }] },
+    ])
+    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(4000)
+
+    expect(withText(indexer)).toEqual(['Viel 1', 'Viel 2', 'Viel 3'])
+    expect(indexer.log.list().filter((entry) => entry.level === 'fehler')).toEqual([])
+    expect(fake.asked).toEqual(['Ablage'])
+  })
+
+  it('überspringt gespeicherte Suchordner: Ihre Mails liegen schon in den echten Ordnern', async () => {
+    const fake = fakeTb([
+      {
+        id: 'a1',
+        name: 'Firma',
+        folders: [
+          { name: 'Gespeicherte Suche', mails: mails(1, 'Doppelt'), isVirtual: true },
+          { name: 'Posteingang', mails: mails(1, 'Echt') },
+        ],
+      },
+    ])
+    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(4000)
+
+    expect(fake.asked).toEqual(['Posteingang'])
+    expect(withText(indexer)).toEqual(['Echt 1'])
+    expect(indexer.log.list().map((entry) => entry.text)).toContain('Abgleich beginnt: 1 Ordner')
+  })
+
   it('antwortet der Server gar nicht, liest es später von selbst weiter', async () => {
     const fake = fakeTb([
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(20) }] },

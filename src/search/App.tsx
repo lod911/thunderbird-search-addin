@@ -1,13 +1,14 @@
 // Der Such-Tab: Suchfeld, Schalter, Treffer, Vorschau und Statusleiste. Die Seite ist dünn; gesucht
 // wird im Hintergrund, wo das Verzeichnis im Speicher liegt.
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
-import { GROUPS, type GroupKey, type Sort, toggleGroup } from '../core/engine'
+import { type ColumnFilter, GROUPS, type GroupKey, type Sort, toggleGroup } from '../core/engine'
 import { append, CRITERIA, parse, SCOPE_KEYS, without, withoutKey } from '../core/query'
 import { markColorOf } from '../core/settings/colors'
 import type { Detail, RowData, SearchResult, Settings, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import { applyColors } from '../ui/colors'
 import { formatCount, Icon, Kbd } from '../ui/parts'
+import { ColumnsDialog } from './Columns'
 import { CommandMenu, type LocalCommand, SyncDialog } from './Dialogs'
 import { Chips, Facets } from './Narrow'
 import { ContextMenu, StatusBar } from './Overlays'
@@ -15,15 +16,7 @@ import { type Action, Preview } from './Preview'
 import { Results, ROW_FLAT, ROW_TALL } from './Results'
 import { SearchBox } from './SearchBox'
 import { SettingsDialog } from './Settings'
-import {
-  COLUMNS,
-  clearRecent,
-  loadPrefs,
-  loadRecent,
-  type Prefs,
-  remember,
-  savePrefs,
-} from './state'
+import { clearRecent, loadPrefs, loadRecent, type Prefs, remember, savePrefs } from './state'
 
 const FIRST = 60
 const TOAST_MS = 6000
@@ -46,10 +39,14 @@ interface Messages {
 }
 const messages = (globalThis as unknown as { messenger: { messages: Messages } }).messenger.messages
 
+const NO_FILTER: ColumnFilter = {}
+
 export function App({ client, initialQuery, withSettings }: Props) {
   const [query, setQuery] = useState(initialQuery)
   const [prefs, setPrefsState] = useState(loadPrefs)
-  const [sort, setSort] = useState<Sort | null>(null)
+  const [sort, setSort] = useState<Sort[]>([])
+  const [filter, setFilter] = useState<ColumnFilter>(NO_FILTER)
+  const [isColumns, setIsColumns] = useState(false)
   const [closed, setClosed] = useState<string[]>([])
   const [result, setResult] = useState<SearchResult | null>(null)
   const [rows, setRows] = useState<(RowData | undefined)[]>([])
@@ -74,6 +71,8 @@ export function App({ client, initialQuery, withSettings }: Props) {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const rowHeight = prefs.details ? ROW_TALL : ROW_FLAT
+  // Ohne Filterzeile filtert nichts im Verborgenen
+  const shownFilter = prefs.filterRow ? filter : NO_FILTER
 
   const setPrefs = (next: Prefs) => {
     setPrefsState(next)
@@ -100,6 +99,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
           query,
           fz: prefs.fz,
           sort,
+          filter: shownFilter,
           group: prefs.group,
           closed,
           count: Math.max(FIRST, count),
@@ -116,11 +116,11 @@ export function App({ client, initialQuery, withSettings }: Props) {
           if (!isRefresh && box) box.scrollTop = 0
         })
     },
-    [client, query, prefs.fz, prefs.group, sort, closed, rowHeight],
+    [client, query, prefs.fz, prefs.group, sort, shownFilter, closed, rowHeight],
   )
   const runRef = useRef(run)
   runRef.current = run
-  useEffect(() => run(false), [query, prefs.fz, prefs.group, sort, closed])
+  useEffect(() => run(false), [query, prefs.fz, prefs.group, sort, shownFilter, closed])
 
   const need = (from: number, to: number) => {
     const mark = `${seq.current}:${from}:${to}`
@@ -170,7 +170,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
       else if (push.push === 'open-settings') setIsSettings(true)
       else if (push.push === 'query') {
         setQuery(push.query)
-        setSort(null)
+        setSort([])
         setSelected(null)
         setTimeout(() => {
           input.current?.focus()
@@ -205,7 +205,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
 
   const changeQuery = (next: string) => {
     setQuery(next)
-    if (!next.trim()) setSort(null)
+    if (!next.trim()) setSort([])
   }
 
   const refine = (piece: string) => {
@@ -217,7 +217,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
     if (!query) return
     const old = { query, sort, selected }
     setQuery('')
-    setSort(null)
+    setSort([])
     setSelected(null)
     setClosed([])
     input.current?.focus()
@@ -570,6 +570,19 @@ export function App({ client, initialQuery, withSettings }: Props) {
               {result ? formatCount(result.fallback ? 0 : result.total) : '…'}{' '}
               {hasInput ? 'Treffer' : result?.total === 1 ? 'Eintrag' : 'Einträge'}
             </b>
+            {result?.filtered !== undefined ? (
+              <span class="filtered">
+                davon {formatCount(result.filtered)} nach Filterzeile{' '}
+                <button
+                  type="button"
+                  class="link"
+                  title="Leert alle Felder der Filterzeile"
+                  onClick={() => setFilter(NO_FILTER)}
+                >
+                  Filter löschen
+                </button>
+              </span>
+            ) : null}
             <span class="dim" title="So lange hat die Suche im Verzeichnis gedauert">
               {result ? `${Math.max(1, Math.round(result.ms))} ms` : ''}
             </span>
@@ -580,7 +593,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
             ) : null}
             <span class="grow" />
             <span class="dim sortnote">
-              {sort
+              {sort.length
                 ? 'nach Spalte sortiert'
                 : result?.words.length
                   ? 'beste Übereinstimmung zuerst'
@@ -614,21 +627,27 @@ export function App({ client, initialQuery, withSettings }: Props) {
                   />
                   Details (Fundstelle und Auszug)
                 </label>
-                {COLUMNS.map((column) => (
-                  <label key={column.key} title={column.title}>
-                    <input
-                      type="checkbox"
-                      checked={prefs.columns[column.key]}
-                      onChange={(event) =>
-                        setPrefs({
-                          ...prefs,
-                          columns: { ...prefs.columns, [column.key]: event.currentTarget.checked },
-                        })
-                      }
-                    />
-                    Spalte «{column.label}»
-                  </label>
-                ))}
+                <label title="Zeile unter dem Kopf der Tabelle: filtert die Treffer je Spalte">
+                  <input
+                    type="checkbox"
+                    checked={prefs.filterRow}
+                    onChange={(event) =>
+                      setPrefs({ ...prefs, filterRow: event.currentTarget.checked })
+                    }
+                  />
+                  Filterzeile
+                </label>
+                <button
+                  type="button"
+                  class="flat"
+                  title="Spalten ein- und ausblenden und ihre Reihenfolge ändern"
+                  onClick={(event) => {
+                    event.currentTarget.closest('details')?.removeAttribute('open')
+                    setIsColumns(true)
+                  }}
+                >
+                  Spalten …
+                </button>
               </div>
             </details>
           </div>
@@ -685,10 +704,13 @@ export function App({ client, initialQuery, withSettings }: Props) {
               rows={rows}
               prefs={prefs}
               sort={sort}
+              filter={shownFilter}
               selected={selected}
               listRef={list}
               onPrefs={setPrefs}
               onSort={setSort}
+              onFilter={setFilter}
+              onColumns={() => setIsColumns(true)}
               onNeed={need}
               onSelect={select}
               onOpen={(index) => {
@@ -783,6 +805,9 @@ export function App({ client, initialQuery, withSettings }: Props) {
       ) : null}
       {isCommands ? (
         <CommandMenu client={client} local={localCommands} onClose={() => setIsCommands(false)} />
+      ) : null}
+      {isColumns ? (
+        <ColumnsDialog prefs={prefs} onPrefs={setPrefs} onClose={() => setIsColumns(false)} />
       ) : null}
     </div>
   )

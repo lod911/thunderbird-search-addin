@@ -1,5 +1,5 @@
 // Ein Schwester-Add-in öffnet Linus-Suche, wie es aus seinem Befehlsmenü (Strg+Umschalt+P)
-// geschähe: «Direkt suchen …», «Suche …» und «Neuer Such-Tab».
+// geschähe: «Direkt Suche …», «Suche …» und «Neuer Such-Tab».
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { addAll } from './data'
@@ -28,7 +28,7 @@ afterAll(async () => {
 })
 
 describe('Aufruf aus einem Schwester-Add-in', () => {
-  it('«Direkt suchen …» öffnet das Schnellfeld', async () => {
+  it('«Direkt Suche …» öffnet das Schnellfeld', async () => {
     await client.waitFor('Knopf des Schwester-Add-ins', callFromSister)
     await client.waitFor('Schnellfeld', () => client.isQuickOpen())
     await client.inQuick(async () => {
@@ -104,7 +104,6 @@ describe('Einstellungs-Gespräch: Linus-Suche antwortet', () => {
     expect(reply.name).toBe('Linus-Suche')
     expect(reply.sections.map((section) => section.title)).toEqual([
       'Bedienung',
-      'Obere Leiste',
       'Aussehen',
       'Verzeichnis',
     ])
@@ -152,7 +151,7 @@ describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab',
     await client.waitForText('.dialog.commands .it', 'Neuer Termin')
     const lines = await client.texts('.dialog.commands .it')
     expect(
-      lines.some((line) => line.includes('Direkt suchen') && line.includes('Linus-Suche')),
+      lines.some((line) => line.includes('Direkt Suche') && line.includes('Linus-Suche')),
     ).toBe(true)
     expect(
       lines.some((line) => line.includes('Neuer Termin') && line.includes('Linus-Kalender')),

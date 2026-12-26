@@ -80,6 +80,7 @@ const status = {
   textMissing: 0,
   filesMissing: 0,
   failed: 0,
+  failedFolders: 0,
   version: 1,
 } as Status
 

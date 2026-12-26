@@ -1,4 +1,4 @@
-// «Direkt suchen» beginnt in dem Bereich, in dem der User steht: bei den Mails in Mails, im
+// «Direkt Suche» beginnt in dem Bereich, in dem der User steht: bei den Mails in Mails, im
 // Kalender in Terminen. Der Bereich steht sichtbar neben der Eingabe und lässt sich wegnehmen.
 
 export type QuickArea = 'mail' | 'calendar' | 'tasks' | 'addressbook'
@@ -26,7 +26,7 @@ export function quickScope(params: URLSearchParams): QuickScope | null {
 }
 
 export const quickTitle = (scope: QuickScope | null): string =>
-  scope ? `Direkt suchen in ${scope.label}` : 'Direkt suchen überall'
+  scope ? `Direkt Suche in ${scope.label}` : 'Direkt Suche überall'
 
 /** Die Eingabe mit dem Bereich davor; nennt der User selbst eine Art, gilt seine */
 export function quickQuery(scope: QuickScope | null, text: string): string {

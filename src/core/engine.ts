@@ -1,5 +1,6 @@
 // Das Suchverzeichnis im Speicher und die Suche darin. Reine Logik ohne Thunderbird und ohne
 // Oberfläche: Einträge hinein, Treffer, Schalter, Hinweise und Zeilen hinaus.
+import { formatDate, formatSize, formatTime } from './format'
 import { fold, isWordStart, loose, matches, type Needle, type Piece, pieces, rank } from './fuzzy'
 import {
   artOf,
@@ -13,9 +14,9 @@ import {
   isYes,
   MONTHS,
   parse,
+  partsOf,
   SCOPE_KEYS,
   type Token,
-  valuesOf,
 } from './query'
 import { ART_NAME, type Art, type Doc } from './types'
 
@@ -190,6 +191,10 @@ function wordScore(entry: Entry, word: Needle, fz: boolean): number {
   if (short === 1) return LOOSE_SHORT
   return fz && entry.hasText && loose(entry.fText, word.v) ? LOOSE_TEXT : 0
 }
+
+/** Steht das Wort wörtlich in einem kurzen Feld oder im Fliesstext? */
+const hasWord = (entry: Entry, word: string): boolean =>
+  entry.fKurz.includes(word) || (entry.hasText && entry.fText.includes(word))
 
 const LOOSE_SHORT = 5
 const LOOSE_TEXT = 2
@@ -393,25 +398,45 @@ export class SearchIndex {
     const started = performance.now()
     const tokens = parse(query)
     const words: Needle[] = []
+    /** Ausschliessende Suchwörter: Sie werden nicht markiert und zählen nicht zum Rang */
+    const notWords: Needle[] = []
     const criteria = new Map<CriterionKey, Value[]>()
+    // Jedes Stück der Eingabe ist eine Bedingung; alle gelten zusammen. Nur die Werte in einem
+    // Stück («art:mail,termin») gelten wahlweise.
+    const conditions: {
+      key: CriterionKey
+      values: Value[]
+      nicht: boolean
+      test: Test
+      knows: Set<Art>
+    }[] = []
     const invalid: Hits['invalid'] = []
     let signature = `${options.fz ? 1 : 0}`
     for (const token of tokens) {
       if (token.kind === 'wort') {
-        if (token.value) words.push({ v: fold(token.value), genau: token.genau })
+        if (!token.value) continue
+        const needle = { v: fold(token.value), genau: token.genau }
+        if (token.nicht) {
+          notWords.push(needle)
+          signature += `\n-wort:${needle.v}`
+        } else words.push(needle)
       } else if (token.kind === 'krit') {
-        signature += `\n${token.key}:${token.genau ? '"' : ''}${token.value}`
-        for (const roh of valuesOf(token)) {
+        signature += `\n${token.nicht ? '-' : ''}${token.key}:${token.genau ? '"' : ''}${token.value}`
+        const own = new Map<CriterionKey, Value[]>()
+        for (const part of partsOf(token)) {
           // «typ:mail» meint die Art
-          const key = token.key === 'typ' && artOf(roh) ? 'art' : token.key
-          const value = makeValue(key, roh, token.genau, options.now)
+          const key = token.key === 'typ' && artOf(part.value) ? 'art' : token.key
+          const value = makeValue(key, part.value, part.genau, options.now)
           if (!value) {
-            invalid.push({ key: token.key, roh })
+            invalid.push({ key: token.key, roh: part.value })
             continue
           }
-          const list = criteria.get(key)
-          if (list) list.push(value)
-          else criteria.set(key, [value])
+          own.set(key, [...(own.get(key) ?? []), value])
+          if (!token.nicht) criteria.set(key, [...(criteria.get(key) ?? []), value])
+        }
+        for (const [key, values] of own) {
+          if (key === 'spam') continue
+          conditions.push({ key, values, nicht: token.nicht, test: TESTS[key], knows: KNOWS[key] })
         }
       }
     }
@@ -429,9 +454,6 @@ export class SearchIndex {
     // Wer einen Ordner nennt, meint ihn: Dann gilt auch Spam oder Papierkorb
     const withJunk =
       (criteria.get('spam') ?? []).some((value) => isYes(value.v)) || criteria.has('ordner')
-    const conditions = [...criteria]
-      .filter(([key]) => key !== 'spam')
-      .map(([key, values]) => ({ key, values, test: TESTS[key], knows: KNOWS[key] }))
     // In einer Konversation zählen auch Mails ohne das Suchwort
     const isThread = criteria.has('konversation')
     const scores = new Float32Array(this.entries.length)
@@ -446,7 +468,16 @@ export class SearchIndex {
       let fails = 0
       let failed = ''
       let isUnknown = false
+      let isExcluded = false
       for (const condition of conditions) {
+        if (condition.nicht) {
+          // Wer das Feld nicht kennt, hat den Wert nicht und bleibt
+          isExcluded =
+            condition.knows.has(entry.doc.art) &&
+            condition.values.some((value) => condition.test(entry, value, options))
+          if (isExcluded) break
+          continue
+        }
         if (!condition.knows.has(entry.doc.art)) {
           fails += 1
           failed = condition.key
@@ -458,7 +489,8 @@ export class SearchIndex {
         }
         if (fails > 1) break
       }
-      if (fails > 1) continue
+      if (isExcluded || fails > 1) continue
+      if (notWords.some((word) => hasWord(entry, word.v))) continue
       if (!withJunk && entry.doc.junk) {
         if (fails) continue
         fails = 1
@@ -667,6 +699,44 @@ export const GROUPS: [GroupKey, string][] = [
   ['konversation', 'Konversation'],
 ]
 
+/** Eine Spalte, mehrere der Reihe nach, oder die eigene Reihenfolge (`null`, leere Liste) */
+export type SortSpec = Sort | readonly Sort[] | null
+
+const sortSteps = (sort: SortSpec): readonly Sort[] =>
+  sort === null ? [] : 'key' in sort ? [sort] : sort
+
+/** Was in der Filterzeile der Tabelle je Spalte steht */
+export type ColumnFilter = Partial<Record<SortKey, string>>
+
+/** Der Text der Spalte, klein und ohne Akzente: Darin sucht die Filterzeile */
+const FILTER_TEXT: Record<SortKey, (entry: Entry) => string> = {
+  titel: (entry) => entry.fTitel,
+  wer: (entry) => fold(entry.doc.wer || entry.doc.vonAdr),
+  datum: (entry) =>
+    entry.doc.datum ? `${formatDate(entry.doc.datum)} ${formatTime(entry.doc.datum)}` : '',
+  konto: (entry) => entry.fKonto || entry.fKalender,
+  ordner: (entry) => entry.fOrdner,
+  size: (entry) => fold(formatSize(entry.doc.size)),
+}
+
+/** Lässt nur die Einträge, bei denen jedes Wort jedes Filters in seiner Spalte vorkommt */
+export function filterEntries(list: Entry[], filter: ColumnFilter | undefined): Entry[] {
+  const tests: [(entry: Entry) => string, string[]][] = []
+  for (const key of Object.keys(filter ?? {}) as SortKey[]) {
+    const words = fold(filter?.[key] ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
+    if (words.length) tests.push([FILTER_TEXT[key], words])
+  }
+  if (!tests.length) return list
+  return list.filter((entry) =>
+    tests.every(([text, words]) => {
+      const value = text(entry)
+      return words.every((word) => value.includes(word))
+    }),
+  )
+}
+
 const SORT_FIELD: Record<SortKey, (entry: Entry) => string | number> = {
   titel: (entry) => entry.fTitel,
   wer: (entry) => fold(entry.doc.wer),
@@ -681,18 +751,22 @@ const SORT_FIELD: Record<SortKey, (entry: Entry) => string | number> = {
  * die jüngsten Mails und die Termine um heute herum, nicht die Termine in ferner Zukunft.
  * Ungefähre Treffer stehen immer hinter den wörtlichen.
  */
-export function order(result: Hits, sort: Sort | null): Entry[] {
+export function order(result: Hits, sort: SortSpec): Entry[] {
   const list = (result.fallback ? result.fallback.entries : result.hits).slice()
   const { now, scores, approx } = result
   const distance = (entry: Entry) =>
     entry.doc.datum ? Math.abs(entry.doc.datum - now) : Number.MAX_SAFE_INTEGER
   const nearest = (a: Entry, b: Entry) => distance(a) - distance(b)
-  if (sort) {
-    const field = SORT_FIELD[sort.key]
+  const steps = sortSteps(sort)
+  if (steps.length) {
     list.sort((a, b) => {
-      const x = field(a)
-      const y = field(b)
-      return (x < y ? -1 : x > y ? 1 : 0) * sort.dir || nearest(a, b)
+      for (const step of steps) {
+        const field = SORT_FIELD[step.key]
+        const x = field(a)
+        const y = field(b)
+        if (x !== y) return (x < y ? -1 : 1) * step.dir
+      }
+      return nearest(a, b)
     })
   } else if (result.words.length) {
     list.sort(
@@ -739,15 +813,16 @@ export type Row =
 export function arrange(
   result: Hits,
   index: SearchIndex,
-  sort: Sort | null,
+  sort: SortSpec,
   group: GroupKey,
   closed: ReadonlySet<string>,
+  filter?: ColumnFilter,
 ): Row[] {
-  const list = order(result, sort)
+  const list = filterEntries(order(result, sort), filter)
   if (!group) {
     const rows: Row[] = list.map((entry) => ({ kind: 'entry', entry, isInGroup: false }))
     // In der eigenen Reihenfolge stehen die ungefähren Treffer am Schluss beisammen
-    if (!sort && result.words.length && !result.fallback) {
+    if (!sortSteps(sort).length && result.words.length && !result.fallback) {
       const first = list.findIndex((entry) => result.approx[entry.i] === 1)
       if (first >= 0) rows.splice(first, 0, { kind: 'divider', count: list.length - first })
     }
