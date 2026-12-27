@@ -157,7 +157,8 @@ export interface Tb {
     onRenamed: TbEvent<() => void>
     onMoved: TbEvent<() => void>
     onDeleted: TbEvent<() => void>
-    onFolderInfoChanged: TbEvent<(folder: TbFolder) => void>
+    /** `info` nennt nur, was sich geändert hat */
+    onFolderInfoChanged: TbEvent<(folder: TbFolder, info?: { totalMessageCount?: number }) => void>
   }
   messages: {
     query(info: Record<string, unknown>): Promise<TbList>
@@ -236,6 +237,10 @@ export interface Tb {
     openContact(contactId: string): Promise<void>
     currentPlace(): Promise<Place>
     hideAddressBar(): Promise<boolean>
+    /** Bei welchen Konten Thunderbird gerade abholt, und wie lange der User nichts bedient */
+    mailActivity(): Promise<{ busy: string[]; idleMs: number | null }>
+    /** Welche dieser Mails Thunderbird ganz auf dem Gerät hat */
+    localMessages(ids: number[]): Promise<number[]>
     /** Fokus der Tastatur auf die Seite des Tabs; `false`: Den Tab gibt es nicht */
     focusTab(tabId: number): Promise<boolean>
     setChrome(options: ChromeOptions): Promise<void>

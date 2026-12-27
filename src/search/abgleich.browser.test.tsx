@@ -42,6 +42,7 @@ const account = (over: Partial<AccountStatus>): AccountStatus => ({
 
 const status = (accounts: AccountStatus[]): Status => ({
   state: 'abgleich',
+  waitsFor: null,
   counts: { mail: 8000, anhang: 12, termin: 3, aufgabe: 2, kontakt: 40 },
   accounts,
   textMissing: 7880,
@@ -59,6 +60,29 @@ function mount(): HTMLElement {
   document.body.append(host)
   return host
 }
+
+describe('Worauf der Abgleich wartet', () => {
+  const cases = [
+    ['fetching', 'Abgleich wartet: Thunderbird holt Mails ab'],
+    ['user', 'Abgleich wartet auf eine Pause von dir'],
+  ] as const
+
+  it.each(cases)('steht in der Statuszeile und im Dialog: %s', async (waitsFor, text) => {
+    const waiting = { ...status([account({})]), waitsFor }
+    const host = mount()
+    const shared = { settings: { isPaused: false } as Settings, onPause: () => {} }
+    render(
+      <>
+        <Overlays.StatusBar {...shared} status={waiting} toast={null} onDetail={() => {}} />
+        <Dialogs.SyncDialog {...shared} client={client} status={waiting} onClose={() => {}} />
+      </>,
+      host,
+    )
+    expect(host.querySelector('.status .state')?.textContent).toContain(text)
+    expect(host.querySelector('.status .spin')).toBeNull()
+    expect(host.querySelector('.dialog .lead')?.textContent).toContain(text)
+  })
+})
 
 describe('Statuszeile des Such-Tabs', () => {
   it('zeigt beim Einlesen weder Balken noch laufende Zahlen je Konto', () => {

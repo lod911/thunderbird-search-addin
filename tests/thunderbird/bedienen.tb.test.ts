@@ -31,27 +31,40 @@ describe('Wege zur Suche', () => {
     expect(await client.value('input.q')).toBe('ab')
   })
 
-  it('Strg+Umschalt+F setzt den Cursor auch im schon offenen Such-Tab ins Suchfeld', async () => {
-    for (const leave of [
-      () => client.showFolder('Archiv'),
-      () => client.chrome(`tabmail().openTab('calendar'); mainWindow().focus();`),
-    ]) {
+  it('Strg+Umschalt+F lässt im offenen Such-Tab die Eingabe stehen, mit dem Cursor am Ende', async () => {
+    await client.search('ab')
+    for (const [leave, expected] of [
+      [() => client.showFolder('Archiv'), 'abc'],
+      [() => client.chrome(`tabmail().openTab('calendar'); mainWindow().focus();`), 'abcc'],
+    ] as const) {
       await leave()
       await sleep(600)
       await client.keys(['f'], [KEY.control, KEY.shift])
       await client.waitForSearchTab()
-      await client.waitFor('leeres Suchfeld', async () => (await client.value('input.q')) === '')
-      await client.keys(['c', 'd'])
-      expect(await client.value('input.q')).toBe('cd')
+      await sleep(300)
+      await client.keys(['c'])
+      expect(await client.value('input.q')).toBe(expected)
     }
     // Auch wenn im Such-Tab zuletzt etwas anderes den Fokus hatte, etwa die Tabelle
     await client.focusPage('.status')
     await client.showFolder('Archiv')
     await client.keys(['f'], [KEY.control, KEY.shift])
     await client.waitForSearchTab()
+    await sleep(300)
     await client.keys(['e'])
-    expect(await client.value('input.q')).toBe('e')
+    expect(await client.value('input.q')).toBe('abcce')
     expect(await client.tabCount()).toBe(1)
+  })
+
+  it('Strg+F über einem Ordner ersetzt die Eingabe durch den Ordner (Vorgabe)', async () => {
+    await client.search('albanien')
+    await client.showFolder('Archiv')
+    await client.keys(['f'], [KEY.control])
+    await client.waitForSearchTab()
+    await client.waitFor('Ordner als Suchraum', async () => {
+      const value = await client.value('input.q')
+      return value.includes('ordner:Archiv') && !value.includes('albanien')
+    })
   })
 
   it('Strg+F im Kalender sucht Termine, in den Aufgaben Aufgaben, im Adressbuch Kontakte', async () => {

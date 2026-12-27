@@ -34,7 +34,27 @@ export function fakeTb(accounts: FakeAccount[]) {
   const silentFolders = new Set<string>()
   /** Namen der Ordner, deren Liste verlangt wurde, in der Reihenfolge der Fragen */
   const asked: string[] = []
-  const state = { isDown: false, fullCalls: 0 }
+  const state = {
+    isDown: false,
+    fullCalls: 0,
+    /** Konten, bei denen Thunderbird gerade abholt */
+    busy: [] as string[],
+    idleMs: 0 as number | null,
+    /** So lange braucht Thunderbird für eine Mail */
+    readMs: 5,
+  }
+  /** Betreffe, deren Mail nur auf dem Server liegt */
+  const remote = new Set<string>()
+  /** Betreffe der gelesenen Mails, in der Reihenfolge des Lesens */
+  const read: string[] = []
+  type FolderChanged = (folder: TbFolder, info: Record<string, unknown>) => void
+  const folderListeners: FolderChanged[] = []
+  /** Thunderbird meldet, dass sich an einem Ordner etwas geändert hat */
+  const changeFolder = (folderId: string, info: Record<string, unknown>) => {
+    const folder = byFolder.get(folderId)?.[0]?.folder
+    if (!folder) throw new Error(`Ordner unbekannt: ${folderId}`)
+    for (const listener of folderListeners) listener(folder, info)
+  }
   let nextId = 1
 
   const tbAccounts: TbAccount[] = accounts.map((account) => {
@@ -104,8 +124,10 @@ export function fakeTb(accounts: FakeAccount[]) {
     state.fullCalls += 1
     const mail = headers.get(id)
     if (!mail) throw new Error('Mail unbekannt')
+    read.push(mail.header.subject)
     if (silent.has(mail.header.subject)) return never()
     if (state.isDown) throw new Error('Server nicht erreichbar')
+    await new Promise((resolve) => setTimeout(resolve, state.readMs))
     return {
       headers: { subject: [mail.header.subject] },
       parts: [{ contentType: 'text/plain', body: mail.body }],
@@ -121,7 +143,9 @@ export function fakeTb(accounts: FakeAccount[]) {
       onRenamed: event(),
       onMoved: event(),
       onDeleted: event(),
-      onFolderInfoChanged: event(),
+      onFolderInfoChanged: {
+        addListener: (listener: FolderChanged) => void folderListeners.push(listener),
+      },
     },
     messages: {
       tags: { list: async () => [] },
@@ -134,10 +158,16 @@ export function fakeTb(accounts: FakeAccount[]) {
       onMoved: event(),
       onCopied: event(),
     },
-    searchTools: { listItems: async () => [], onCalendarChanged: event() },
+    searchTools: {
+      listItems: async () => [],
+      onCalendarChanged: event(),
+      mailActivity: async () => ({ busy: [...state.busy], idleMs: state.idleMs }),
+      localMessages: async (ids: number[]) =>
+        ids.filter((id) => !remote.has(headers.get(id)?.header.subject ?? '')),
+    },
   } as unknown as Tb
 
-  return { tb, silent, silentFolders, asked, state }
+  return { tb, silent, silentFolders, remote, asked, read, state, changeFolder }
 }
 
 /** Ein Speicher, der nichts behält: Der Einleser beginnt leer */

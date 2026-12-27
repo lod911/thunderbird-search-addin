@@ -82,6 +82,20 @@
         "parameters": []
       },
       {
+        "name": "mailActivity",
+        "type": "function",
+        "async": true,
+        "description": "Bei welchen Konten Thunderbird gerade Mails abholt, und seit wie vielen Millisekunden der User nichts bedient (null: unbekannt).",
+        "parameters": []
+      },
+      {
+        "name": "localMessages",
+        "type": "function",
+        "async": true,
+        "description": "Welche dieser Mails ganz auf dem Gerät liegen. Fragt den Server nicht.",
+        "parameters": [{ "name": "ids", "type": "array", "items": { "type": "integer" } }]
+      },
+      {
         "name": "focusTab",
         "type": "function",
         "async": true,

@@ -16,6 +16,7 @@ import {
 } from '../core/convert'
 import { extensionOf, SearchIndex } from '../core/engine'
 import { extractText, isReadable, type PdfReader } from '../core/extract/extract'
+import { type Activity, paceOf, restAfter } from '../core/pace'
 import { SyncLog, withTimeout } from '../core/sync-log'
 import { ARTEN, type Art, type Doc } from '../core/types'
 import type { AccountInfo, AccountStatus, Settings, Status } from '../shared/protocol'
@@ -32,6 +33,22 @@ const MAX_FAILS = 6
 export const READ_TIMEOUT_MS = 30_000
 /** Nach dieser Zeit versucht ein Konto es von selbst wieder, dessen Server nicht antwortete */
 export const RETRY_MS = 120_000
+/** Nach dem Start holt Thunderbird bald Mails ab: So lange hält sich der Abgleich zurück */
+export const START_GRACE_MS = 15_000
+/** So lange nach der letzten Änderung an seinen Ordnern gilt ein Konto noch als beschäftigt */
+export const SETTLE_MS = 10_000
+/** Abstand der Blicke darauf, ob das Warten vorbei ist */
+const WAIT_MS = 500
+/** So lange gilt eine Auskunft über Thunderbirds Abholen */
+const ACTIVITY_MS = 1000
+/** Antwortet ein Schritt so lange nicht, kommt inzwischen das nächste Konto an die Reihe */
+const TURN_LIMIT_MS = 2000
+/** So lange liest ein Schritt kurze Mails am Stück; sonst wäre die Pause viel länger als das Lesen */
+const SLICE_MS = 75
+/** So viele Mails auf einmal: Liegt ihr Text auf dem Gerät? */
+const LOCAL_BATCH = 200
+/** Nur diese Konten holt Thunderbird vom Server ab */
+const ONLINE_TYPES = new Set(['imap', 'pop3'])
 
 const clock = (ms: number): string =>
   new Date(ms).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
@@ -42,11 +59,25 @@ const JUNK = new Set(['junk', 'trash'])
 
 const pause = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+type Kind = 'texts' | 'files'
+/** Mails ohne Text und Anhänge ohne Inhalt, die neuesten zuletzt (von hinten wird genommen) */
+type Lane = Record<Kind, string[]>
+
+const KINDS: readonly Kind[] = ['texts', 'files']
+const emptyLane = (): Lane => ({ texts: [], files: [] })
+
 interface Queue {
   status: AccountStatus
-  /** Mails ohne Text, die neuesten zuletzt (von hinten wird genommen) */
-  texts: string[]
-  files: string[]
+  /** Noch nicht gefragt, ob der Text schon auf dem Gerät liegt */
+  open: Lane
+  /** Liegt auf dem Gerät */
+  local: Lane
+  /** Liegt nur auf dem Server: kommt nach allem Lokalen */
+  remote: Lane
+  /** So viele Mails am Ende von `open.texts` kamen eben erst an */
+  fresh: number
+  /** Zählt, wie oft die Reihen neu gefüllt wurden */
+  round: number
   /** Was der User gerade braucht, kommt zuerst */
   urgent: string[]
   isRunning: boolean
@@ -55,6 +86,17 @@ interface Queue {
   failedInRow: string[]
   retry: ReturnType<typeof setTimeout> | null
 }
+
+function setOpen(queue: Queue, open: Lane): void {
+  queue.open = open
+  queue.local = emptyLane()
+  queue.remote = emptyLane()
+  queue.fresh = 0
+  queue.round += 1
+}
+
+const leftOf = (queue: Queue, kind: Kind): number =>
+  queue.open[kind].length + queue.local[kind].length + queue.remote[kind].length
 
 const readPdf: PdfReader = async (bytes, maxChars) => {
   const { pdfText } = await import('./pdf-text')
@@ -89,12 +131,24 @@ export class Indexer {
   private isSyncing = false
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private accounts: TbAccount[] = []
+  private isSyncingDirty = false
+  /** Die jüngste Auskunft, auch wenn sie noch unterwegs ist: Alle Konten warten auf dieselbe */
+  private activity: Promise<Activity> = Promise.resolve({ busy: [], idleMs: null })
+  private activityAt = Number.NEGATIVE_INFINITY
+  private graceUntil = 0
+  /** Wann sich in einem Konto zuletzt die Zahl der Mails änderte */
+  private readonly arrivals = new Map<string, number>()
+  /** Konten, die gerade warten, und worauf */
+  private readonly waits = new Map<string, 'fetching' | 'user'>()
+  /** Gedrosselt liest immer nur ein Konto: Der nächste Schritt beginnt nach diesem */
+  private turn: Promise<void> = Promise.resolve()
   onChange: () => void = () => {}
 
   constructor(
     private readonly tb: Tb,
     private readonly store: Store,
     private settings: Settings,
+    private readonly options: { graceMs: number } = { graceMs: START_GRACE_MS },
   ) {}
 
   // ---------- Start ----------
@@ -111,6 +165,7 @@ export class Indexer {
       this.notify()
       await pause()
     })
+    this.graceUntil = Date.now() + this.options.graceMs
     this.listen()
     await this.sync()
   }
@@ -151,7 +206,10 @@ export class Indexer {
     // Ändert sich die Zahl der Mails eines Ordners, wird nur dieser Ordner neu abgeglichen:
     // So kommen auch gesendete, verschobene und gelöschte Mails ohne Verzug ins Verzeichnis
     const folderChanged = later('Ordner', 1500, () => this.syncDirty())
-    tb.folders.onFolderInfoChanged.addListener((folder) => {
+    tb.folders.onFolderInfoChanged.addListener((folder, info) => {
+      // Gelesen, ungelesen und mit Stern meldet `onUpdated` je Mail
+      if (info && info.totalMessageCount === undefined) return
+      if (folder.accountId) this.arrivals.set(folder.accountId, Date.now())
       this.dirty.add(folder.id ?? `${folder.accountId}:/${folder.path}`)
       folderChanged()
     })
@@ -194,6 +252,79 @@ export class Indexer {
     }
   }
 
+  // ---------- Rücksicht auf Thunderbird ----------
+
+  private async currentActivity(): Promise<Activity> {
+    if (Date.now() - this.activityAt >= ACTIVITY_MS) {
+      this.activityAt = Date.now()
+      // Ohne Auskunft gilt Thunderbird als ruhig: Der Abgleich bliebe sonst stehen
+      this.activity = withTimeout(this.tb.searchTools.mailActivity(), TURN_LIMIT_MS).catch(() => ({
+        busy: [],
+        idleMs: null,
+      }))
+    }
+    const activity = await this.activity
+    const now = Date.now()
+    const recent = this.accounts
+      .filter(({ id, type }) => {
+        if (!ONLINE_TYPES.has(type)) return false
+        const arrivedAt = this.arrivals.get(id) ?? Number.NEGATIVE_INFINITY
+        return now < this.graceUntil || now - arrivedAt < SETTLE_MS
+      })
+      .map(({ id }) => id)
+    return { ...activity, busy: [...new Set([...activity.busy, ...recent])] }
+  }
+
+  /** Das Tempo für den nächsten Schritt dieses Kontos; `null`: Es muss warten */
+  private async paceFor(accountId: string, isRemote = false): Promise<'slow' | 'fast' | null> {
+    const pace = paceOf(this.settings, await this.currentActivity(), accountId, isRemote)
+    if (pace === 'slow' || pace === 'fast') {
+      if (this.waits.delete(accountId)) this.notify()
+      return pace
+    }
+    if (this.waits.get(accountId) !== pace) {
+      this.waits.set(accountId, pace)
+      this.notify()
+    }
+    return null
+  }
+
+  /** Ein Schritt des Abgleichs. Gedrosselt kommt je einer an die Reihe, danach folgt eine Pause. */
+  private async step<T>(pace: 'slow' | 'fast', run: () => Promise<T>): Promise<T> {
+    if (pace === 'fast') return run()
+    const before = this.turn
+    let release = () => {}
+    this.turn = new Promise((resolve) => {
+      release = resolve
+    })
+    await before
+    const begin = Date.now()
+    const limit = setTimeout(release, TURN_LIMIT_MS)
+    try {
+      return await run()
+    } finally {
+      clearTimeout(limit)
+      setTimeout(release, restAfter(Date.now() - begin))
+    }
+  }
+
+  /** Liest einen Ordner, sobald und so schnell es die Einstellungen erlauben */
+  private async readFolderInTurn(place: MailPlace): Promise<void> {
+    const accountId = this.accountOf.get(place.folderId) ?? ''
+    for (;;) {
+      const pace = await this.paceFor(accountId)
+      if (pace) {
+        await this.step(pace, () => {
+          // Was sich bis hierher änderte, liest dieser Schritt mit
+          this.dirty.delete(place.folderId)
+          return this.readFolder(place)
+        })
+        return
+      }
+      await pause(WAIT_MS)
+    }
+  }
+
   // ---------- Abgleich ----------
 
   /** Gleicht alles mit Thunderbird ab. Läuft schon ein Abgleich, folgt danach ein weiterer. */
@@ -213,25 +344,26 @@ export class Indexer {
       this.isSyncing = false
       this.settle()
     }
+    await this.syncDirty()
   }
 
-  /** Gleicht nur die Ordner ab, in denen sich etwas getan hat */
+  /** Gleicht nur die Ordner ab, in denen sich etwas getan hat; nach einem laufenden Abgleich */
   private async syncDirty(): Promise<void> {
-    if (this.isSyncing) {
-      // Der laufende Abgleich hat diese Ordner vielleicht schon hinter sich
-      this.syncRun += 1
-      this.dirty.clear()
-      return
-    }
-    const ids = [...this.dirty]
-    this.dirty.clear()
+    if (this.isSyncing || this.isSyncingDirty) return
     const touched = new Set<string>()
-    for (const id of ids) {
-      const place = this.places.get(id)
-      if (!place) continue
-      await this.readFolder(place)
-      touched.add(this.accountOf.get(id) ?? '')
+    this.isSyncingDirty = true
+    try {
+      for (const id of this.dirty) {
+        this.dirty.delete(id)
+        const place = this.places.get(id)
+        if (!place) continue
+        await this.readFolderInTurn(place)
+        touched.add(this.accountOf.get(id) ?? '')
+      }
+    } finally {
+      this.isSyncingDirty = false
     }
+    if (touched.size === 0) return
     for (const accountId of touched) {
       const queue = this.queues.get(accountId)
       if (!queue) continue
@@ -317,8 +449,11 @@ export class Indexer {
           failed: 0,
           failedFolders: [],
         },
-        texts: [],
-        files: [],
+        open: emptyLane(),
+        local: emptyLane(),
+        remote: emptyLane(),
+        fresh: 0,
+        round: 0,
         urgent: [],
         isRunning: false,
         fails: 0,
@@ -343,7 +478,7 @@ export class Indexer {
     for (const place of folders) {
       queue.status.current = place.folder
       queue.status.since = Date.now()
-      await this.readFolder(place)
+      await this.readFolderInTurn(place)
       queue.status.done += 1
       this.notify()
     }
@@ -352,7 +487,7 @@ export class Indexer {
     this.log.add(
       account.name,
       'info',
-      `${queue.status.mails} Mails im Verzeichnis; Text fehlt bei ${queue.texts.length}, Inhalt bei ${queue.files.length} Anhängen`,
+      `${queue.status.mails} Mails im Verzeichnis; Text fehlt bei ${leftOf(queue, 'texts')}, Inhalt bei ${leftOf(queue, 'files')} Anhängen`,
     )
     this.work(queue)
   }
@@ -462,8 +597,10 @@ export class Indexer {
     const doc = this.headDoc(header, place, false)
     this.mergeHead(doc, header.id)
     const queue = this.queues.get(this.accountOf.get(place.folderId) ?? '')
-    if (!queue) return
-    queue.urgent.push(doc.key)
+    // Betreff und Absender sind schon zu finden; der Text wartet wie alles andere
+    if (!queue || this.index.get(doc.key)?.doc.textDa) return
+    queue.open.texts.push(doc.key)
+    queue.fresh += 1
     this.work(queue)
   }
 
@@ -601,8 +738,7 @@ export class Indexer {
     }
     // Das Neueste zuerst: Es wird am ehesten gesucht
     texts.sort((a, b) => a.datum - b.datum)
-    queue.texts = texts.map((doc) => doc.key)
-    queue.files = files
+    setOpen(queue, { texts: texts.map((doc) => doc.key), files })
     queue.fails = 0
     queue.failedInRow = []
     queue.status.mails = mails
@@ -656,11 +792,75 @@ export class Indexer {
       .finally(() => {
         queue.isRunning = false
         // Was im letzten Augenblick dazukam, darf nicht liegen bleiben
-        const files = this.settings.readAttachments ? queue.files.length : 0
-        const hasMore = queue.urgent.length + queue.texts.length + files > 0
+        const left = this.kinds().reduce((sum, kind) => sum + leftOf(queue, kind), 0)
+        const hasMore = queue.urgent.length + left > 0
         if (hasMore && queue.status.phase !== 'fehler') this.work(queue)
         else this.settle()
       })
+  }
+
+  private kinds(): readonly Kind[] {
+    return this.settings.readAttachments ? KINDS : ['texts']
+  }
+
+  /** Welche dieser Einträge Thunderbird lesen kann, ohne den Server zu fragen */
+  private async localOf(keys: readonly string[]): Promise<Set<string>> {
+    const known = new Map<string, number>()
+    for (const key of keys) {
+      const doc = this.index.get(key)?.doc
+      const id = this.ids.get(doc?.art === 'anhang' ? (doc.mail ?? '') : key)
+      if (id !== undefined) known.set(key, id)
+    }
+    if (known.size === 0) return new Set()
+    try {
+      const ids = await withTimeout(
+        this.tb.searchTools.localMessages([...new Set(known.values())]),
+        READ_TIMEOUT_MS,
+      )
+      const local = new Set(ids)
+      return new Set([...known].filter(([, id]) => local.has(id)).map(([key]) => key))
+    } catch (error) {
+      console.warn('[Linus-Suche] unbekannt, was auf dem Gerät liegt', error)
+      return new Set(keys)
+    }
+  }
+
+  /** Teilt die nächsten Einträge auf: auf dem Gerät oder nur auf dem Server */
+  private async sortOut(queue: Queue): Promise<void> {
+    for (const kind of this.kinds()) {
+      while (queue.open[kind].length > 0) {
+        const fresh = kind === 'texts' ? Math.min(queue.fresh, queue.open.texts.length) : 0
+        if (!fresh && queue.local[kind].length > 0) break
+        const { round } = queue
+        const batch = queue.open[kind].splice(-(fresh || LOCAL_BATCH))
+        if (fresh) queue.fresh = 0
+        const local = await this.localOf(batch)
+        // Inzwischen neu gefüllt: Die Einträge stehen wieder in `open`
+        if (round !== queue.round) return
+        const here = batch.filter((key) => local.has(key))
+        const there = batch.filter((key) => !local.has(key))
+        for (const [lane, keys] of [
+          [queue.local, here],
+          [queue.remote, there],
+        ] as const) {
+          lane[kind] = fresh ? [...lane[kind], ...keys] : [...keys, ...lane[kind]]
+        }
+      }
+    }
+  }
+
+  private nextLane(queue: Queue): { where: 'local' | 'remote'; kind: Kind } | null {
+    for (const where of ['local', 'remote'] as const) {
+      for (const kind of this.kinds()) if (queue[where][kind].length > 0) return { where, kind }
+    }
+    return null
+  }
+
+  private async read(queue: Queue, key: string): Promise<void> {
+    const isAttachment = this.index.get(key)?.doc.art === 'anhang'
+    this.mark(queue, key)
+    const isOk = await (isAttachment ? this.fetchFile(key) : this.fetchText(key))
+    this.count(queue, key, isOk)
   }
 
   private async drain(queue: Queue): Promise<void> {
@@ -679,29 +879,44 @@ export class Indexer {
         this.giveUp(queue)
         return
       }
+      // Was der User gerade sucht, wartet auf niemanden
       const urgent = queue.urgent.pop()
-      const textKey = urgent ?? queue.texts.pop()
-      if (textKey) {
-        if (!urgent) enter('text')
-        const isAttachment = this.index.get(textKey)?.doc.art === 'anhang'
-        this.mark(queue, textKey)
-        const isOk = await (isAttachment ? this.fetchFile(textKey) : this.fetchText(textKey))
-        this.count(queue, textKey, isOk)
-        if (!urgent) status.done += 1
-        status.total = status.done + queue.texts.length
+      if (urgent) {
+        await this.read(queue, urgent)
         this.notify()
         continue
       }
-      const fileKey = this.settings.readAttachments ? queue.files.pop() : undefined
-      if (!fileKey) break
-      enter('anhang')
-      this.mark(queue, fileKey)
-      const isOk = await this.fetchFile(fileKey)
-      this.count(queue, fileKey, isOk)
-      status.done += 1
-      status.total = status.done + queue.files.length
-      this.notify()
+      await this.sortOut(queue)
+      const next = this.nextLane(queue)
+      if (!next) {
+        if (this.kinds().some((kind) => leftOf(queue, kind) > 0)) continue
+        break
+      }
+      const { where, kind } = next
+      const pace = await this.paceFor(status.id, where === 'remote')
+      if (!pace) {
+        await pause(WAIT_MS)
+        continue
+      }
+      await this.step(pace, async () => {
+        const until = Date.now() + SLICE_MS
+        do {
+          const key = queue[where][kind].pop()
+          if (!key) return
+          enter(kind === 'texts' ? 'text' : 'anhang')
+          await this.read(queue, key)
+          status.done += 1
+          status.total = status.done + leftOf(queue, kind)
+          this.notify()
+        } while (
+          Date.now() < until &&
+          !queue.urgent.length &&
+          !this.settings.isPaused &&
+          queue.fails < MAX_FAILS
+        )
+      })
     }
+    this.waits.delete(status.id)
     if (status.phase !== 'fertig') {
       const failed = this.failedOf(status.id)
       const folders = this.failedFoldersOf(status.id)
@@ -750,8 +965,7 @@ export class Indexer {
     status.current = ''
     status.note = `Der Server antwortet nicht; neuer Versuch um ${clock(at)}.`
     this.log.add(status.name, 'fehler', `${MAX_FAILS} Fehler in Folge. ${status.note}`)
-    queue.texts = []
-    queue.files = []
+    setOpen(queue, emptyLane())
     queue.urgent = []
     if (queue.retry) clearTimeout(queue.retry)
     queue.retry = setTimeout(() => {
@@ -860,7 +1074,7 @@ export class Indexer {
         const child = attachmentDoc(next, file)
         if (isReadable(extensionOf(file.n), file.size)) {
           this.put(child)
-          queue?.files.push(child.key)
+          queue?.open.files.push(child.key)
         } else this.put({ ...child, textDa: true }, '')
       }
       return true
@@ -963,6 +1177,17 @@ export class Indexer {
     this.notify()
   }
 
+  /** Worauf der ganze Abgleich wartet; `null`, solange ein Konto noch liest */
+  private waitsFor(): Status['waitsFor'] {
+    if (this.state !== 'abgleich') return null
+    const open = [...this.queues.values()].filter(
+      ({ status }) => status.phase !== 'fertig' && status.phase !== 'fehler',
+    )
+    const reasons = open.map(({ status }) => this.waits.get(status.id))
+    if (reasons.length === 0 || reasons.includes(undefined)) return null
+    return reasons.includes('fetching') ? 'fetching' : 'user'
+  }
+
   status(): Status {
     const counts = Object.fromEntries(ARTEN.map((art) => [art, 0])) as Record<Art, number>
     let textMissing = 0
@@ -979,6 +1204,7 @@ export class Indexer {
     }
     return {
       state: this.settings.isPaused && this.state === 'abgleich' ? 'pause' : this.state,
+      waitsFor: this.waitsFor(),
       counts,
       accounts: [...this.queues.values()].map((queue) => ({
         ...queue.status,
@@ -1018,8 +1244,7 @@ export class Indexer {
     this.ids.clear()
     this.failed.clear()
     for (const queue of this.queues.values()) {
-      queue.texts = []
-      queue.files = []
+      setOpen(queue, emptyLane())
       queue.urgent = []
     }
     this.notify()

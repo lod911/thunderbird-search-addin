@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/protocol'
-import { describeSettings, withSetting } from './describe'
+import { describeSettings, readSettings, withSetting } from './describe'
 
 const context = {
   accounts: [
@@ -35,7 +35,56 @@ describe('Linus-Suche beschreibt ihre Einstellungen', () => {
       ['hideSearchBar', 'check', false],
       ['hideQuickFilter', 'check', false],
       ['hideSearchMenus', 'check', false],
+      ['folderFind', 'select', 'replace'],
     ])
+  })
+
+  it('fragt, was Strg+F über einem Ordner tut, wenn der Such-Tab schon offen ist', () => {
+    expect(fieldOf(DEFAULT_SETTINGS, 'folderFind')).toMatchObject({
+      kind: 'select',
+      label: 'Strg+F bei offenem Such-Tab',
+      value: 'replace',
+      options: [
+        { value: 'replace', label: 'Ersetzen' },
+        { value: 'keep', label: 'Text behalten, Ordner tauschen' },
+        { value: 'none', label: 'Nichts verändern' },
+      ],
+    })
+    expect(fieldOf({ ...DEFAULT_SETTINGS, folderFind: 'keep' }, 'folderFind')?.value).toBe('keep')
+  })
+
+  it('fragt unter «Verzeichnis», wie schnell der Abgleich liest: beim Abholen und in der Ruhe', () => {
+    const index = describeSettings(DEFAULT_SETTINGS, context)[2]
+    expect(index?.fields.slice(0, 3).map((field) => [field.key, field.kind, field.value])).toEqual([
+      ['readAttachments', 'check', true],
+      ['indexFetching', 'select', 'wait'],
+      ['indexQuiet', 'select', 'throttle'],
+    ])
+    expect(fieldOf(DEFAULT_SETTINGS, 'indexFetching')).toMatchObject({
+      label: 'Während Thunderbird abholt',
+      options: [
+        { value: 'wait', label: 'Nur warten' },
+        { value: 'throttle', label: 'Nur drosseln' },
+        { value: 'both', label: 'Warten und drosseln' },
+      ],
+    })
+    expect(fieldOf(DEFAULT_SETTINGS, 'indexQuiet')).toMatchObject({
+      label: 'Wenn Thunderbird ruhig ist',
+      options: [
+        { value: 'throttle', label: 'Nur drosseln' },
+        { value: 'wait', label: 'Nur warten' },
+        { value: 'both', label: 'Warten und drosseln' },
+      ],
+    })
+  })
+
+  it('erklärt jede Wahl im Tooltip, nicht in einer Zeile unter dem Feld', () => {
+    for (const key of ['folderFind', 'indexFetching', 'indexQuiet']) {
+      const field = fieldOf(DEFAULT_SETTINGS, key)
+      expect(field?.hint, key).toBeUndefined()
+      if (field?.kind !== 'select') throw new Error(`${key} ist keine Auswahl`)
+      for (const option of field.options) expect(field.tip, key).toContain(`${option.label}:`)
+    }
   })
 
   it('führt die Knöpfe der oberen Leiste nicht mehr: sie stehen unter Thunderbirds «Anpassen …»', () => {
@@ -129,6 +178,17 @@ describe('Linus-Suche nimmt einen Wert an', () => {
     expect(withSetting(colored, context, 'markColor', '')?.markColor).toBe('')
   })
 
+  it('nimmt eine Wahl an, die zur Auswahl steht, und nur die', () => {
+    expect(withSetting(DEFAULT_SETTINGS, context, 'folderFind', 'none')?.folderFind).toBe('none')
+    expect(withSetting(DEFAULT_SETTINGS, context, 'indexFetching', 'both')?.indexFetching).toBe(
+      'both',
+    )
+    expect(withSetting(DEFAULT_SETTINGS, context, 'indexQuiet', 'wait')?.indexQuiet).toBe('wait')
+    expect(withSetting(DEFAULT_SETTINGS, context, 'folderFind', 'throttle')).toBeNull()
+    expect(withSetting(DEFAULT_SETTINGS, context, 'indexQuiet', 'schnell')).toBeNull()
+    expect(withSetting(DEFAULT_SETTINGS, context, 'indexFetching', true)).toBeNull()
+  })
+
   it('weist ab, was nicht passt: falsche Art, keine Farbe, unbekannter Schlüssel, fremdes Konto', () => {
     expect(withSetting(DEFAULT_SETTINGS, context, 'takeCtrlF', 'ja')).toBeNull()
     expect(withSetting(DEFAULT_SETTINGS, context, 'markColor', 'rot')).toBeNull()
@@ -136,5 +196,32 @@ describe('Linus-Suche nimmt einen Wert an', () => {
     expect(withSetting(DEFAULT_SETTINGS, context, 'isPaused', true)).toBeNull()
     expect(withSetting(DEFAULT_SETTINGS, context, 'account:fremd', false)).toBeNull()
     expect(withSetting(DEFAULT_SETTINGS, context, 7, true)).toBeNull()
+  })
+})
+
+describe('Linus-Suche liest gespeicherte Einstellungen', () => {
+  it('nimmt für alles, was fehlt, die Vorgabe', () => {
+    expect(readSettings(undefined)).toEqual(DEFAULT_SETTINGS)
+    expect(readSettings('kaputt')).toEqual(DEFAULT_SETTINGS)
+    expect(readSettings({ takeCtrlF: false })).toEqual({ ...DEFAULT_SETTINGS, takeCtrlF: false })
+  })
+
+  it('gibt für die Vorgaben vor: ersetzen, beim Abholen warten, in der Ruhe drosseln', () => {
+    const { folderFind, indexFetching, indexQuiet } = readSettings({})
+    expect([folderFind, indexFetching, indexQuiet]).toEqual(['replace', 'wait', 'throttle'])
+  })
+
+  it('behält eine gespeicherte Wahl und ersetzt eine, die es nicht gibt, durch die Vorgabe', () => {
+    const stored = {
+      folderFind: 'keep',
+      indexFetching: 'rasch',
+      indexQuiet: 7,
+      markColor: '#112233',
+    }
+    expect(readSettings(stored)).toEqual({
+      ...DEFAULT_SETTINGS,
+      folderFind: 'keep',
+      markColor: '#112233',
+    })
   })
 })

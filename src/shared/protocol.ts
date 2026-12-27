@@ -12,11 +12,18 @@ import type { LinusAbout } from '../linus-common/about'
 
 export const PORT_NAME = 'linus-suche'
 
+/** Strg+F über einem Ordner bei offenem Such-Tab: Suche ersetzen, nur den Ordner tauschen, nichts verändern */
+export type FolderFind = 'replace' | 'keep' | 'none'
+/** Tempo des Abgleichs: warten, mit Pausen lesen (drosseln), oder beides */
+export type IndexPace = 'wait' | 'throttle' | 'both'
+
 export interface Settings {
   /** Strg+F über den Sammlungen öffnet Linus-Suche */
   takeCtrlF: boolean
   /** Strg+Umschalt+Leertaste öffnet «Direkt Suche» auch, wenn Thunderbird die Taste selbst nutzt */
   forceQuickKey: boolean
+  /** Was Strg+F über einem Ordner tut, wenn der Such-Tab schon offen ist */
+  folderFind: FolderFind
   /** Thunderbirds Suchfeld in der oberen Leiste ausblenden */
   hideSearchBar: boolean
   /** Thunderbirds Schnellfilter über der Nachrichtenliste ausblenden */
@@ -33,12 +40,24 @@ export interface Settings {
   excludedAccounts: string[]
   /** Auch den Inhalt von Anhängen einlesen */
   readAttachments: boolean
+  /**
+   * Der Abgleich, solange Thunderbird Mails abholt. `wait`: pausieren; `throttle`: mit Pausen
+   * weiterlesen; `both`: Konten, bei denen Thunderbird gerade abholt, warten, die anderen werden
+   * langsam gelesen
+   */
+  indexFetching: IndexPace
+  /**
+   * Der Abgleich, wenn Thunderbird nichts abholt. `throttle`: sofort, mit Pausen; `wait`: erst
+   * wenn Maus und Tastatur kurz ruhen, dann mit vollem Tempo; `both`: ebenso warten, dann mit Pausen
+   */
+  indexQuiet: IndexPace
   isPaused: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   takeCtrlF: true,
   forceQuickKey: true,
+  folderFind: 'replace',
   hideSearchBar: false,
   hideQuickFilter: false,
   hideSearchMenus: false,
@@ -47,6 +66,8 @@ export const DEFAULT_SETTINGS: Settings = {
   notColor: '',
   excludedAccounts: [],
   readAttachments: true,
+  indexFetching: 'wait',
+  indexQuiet: 'throttle',
   isPaused: false,
 }
 
@@ -134,6 +155,8 @@ export interface AccountStatus {
 export interface Status {
   /** laden: von der Platte · abgleich: mit Thunderbird · bereit · pause */
   state: 'laden' | 'abgleich' | 'bereit' | 'pause'
+  /** Worauf der Abgleich wartet: Thunderbird holt Mails ab, oder der User ist an der Arbeit */
+  waitsFor: 'fetching' | 'user' | null
   counts: Record<Art, number>
   accounts: AccountStatus[]
   /** Mails, deren Text noch fehlt */
@@ -242,6 +265,8 @@ export type Reply =
   | { push: 'status'; status: Status }
   | { push: 'changed'; version: number }
   | { push: 'query'; query: string }
+  /** Strg+F: Der Such-Tab ist schon offen; `scope` sind die Kriterien zum Ort des Users */
+  | { push: 'find'; scope: string; mode: FolderFind }
   | { push: 'settings'; settings: Settings }
   /** Der Dialog «Einstellungen» soll sich in diesem Tab öffnen */
   | { push: 'open-settings' }

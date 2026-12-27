@@ -1,11 +1,19 @@
-// Das Befehlsmenü (Strg+Umschalt+P) sucht in den Befehlen aller Linus-Add-ins: über den Titel,
-// die Stichwörter und den Namen des Add-ins.
-import { byTitle } from '../../linus-common/commands'
+// Das Befehlsmenü (Strg+Umschalt+P) zeigt die Befehle aller Linus-Add-ins: ohne Eingabe in
+// Gruppen, mit Eingabe gesucht über den Titel, die Stichwörter und den Namen des Add-ins.
+import {
+  byTitle,
+  MENU_RECENT_TITLE,
+  type MenuGroupKind,
+  menuGroups,
+} from '../../linus-common/commands'
 import { fold, RANK, rank } from '../fuzzy'
 import type { LinusCommand } from './conversation'
 
+/** Unter dieser Kennung stehen die Befehle, die nur im Such-Tab gelten; sie zählen zu Linus-Suche */
+export const LOCAL_COMMANDS = 'hier'
+
 export interface CommandSource {
-  /** `null`: das eigene Add-in */
+  /** `null`: das eigene Add-in; `LOCAL_COMMANDS`: dessen Befehle nur für diesen Tab */
   addonId: string | null
   name: string
   commands: readonly LinusCommand[]
@@ -26,17 +34,53 @@ function scoreOf(hit: CommandHit, word: string): number {
   return Math.max(title * 2, keyword >= RANK.contains ? keyword : 0, addon >= RANK.contains ? 1 : 0)
 }
 
-/**
- * Alle Befehle, die zum Getippten passen, der beste zuerst. Ohne Eingabe alle in einer Liste,
- * alphabetisch nach dem Titel: die eigenen und die der anderen Linus-Add-ins gemischt.
- */
-export function filterCommands(groups: readonly CommandSource[], typed: string): CommandHit[] {
-  const all = byTitle(
-    groups.flatMap(({ addonId, name, commands }) =>
-      commands.map((command): CommandHit => ({ addonId, addon: name, command })),
-    ),
-    (hit) => hit.command.title,
+const hitsOf = (groups: readonly CommandSource[]): CommandHit[] =>
+  groups.flatMap(({ addonId, name, commands }) =>
+    commands.map((command): CommandHit => ({ addonId, addon: name, command })),
   )
+
+const isOwn = (hit: CommandHit): boolean => hit.addonId === null || hit.addonId === LOCAL_COMMANDS
+
+/**
+ * Unter dieser Kennung merkt sich das Befehlsmenü den Befehl als zuletzt verwendet. Die Befehle
+ * des Tabs haben keine feste Kennung: Für sie zählt der Titel.
+ */
+export const hitKey = (hit: CommandHit): string =>
+  `${hit.addonId ?? ''}:${hit.addonId === LOCAL_COMMANDS ? hit.command.title : hit.command.id}`
+
+/** Eine Gruppe des Befehlsmenüs, wie es ohne Eingabe steht */
+export interface HitGroup {
+  kind: MenuGroupKind
+  title: string
+  hits: CommandHit[]
+}
+
+/**
+ * Das Befehlsmenü ohne Eingabe, in jedem Linus-Add-in gleich: zuerst «Zuletzt verwendet», dann
+ * Linus-Suche, dann die anderen Linus-Add-ins nach ihrem Namen. In jeder Gruppe alphabetisch.
+ *
+ * @param recent die Kennungen der zuletzt verwendeten Befehle (`hitKey`), der jüngste zuerst
+ */
+export function groupCommands(
+  groups: readonly CommandSource[],
+  recent: readonly string[],
+): HitGroup[] {
+  const ownName = groups.find(({ addonId }) => addonId === null)?.name ?? 'Linus-Suche'
+  return menuGroups(hitsOf(groups), {
+    keyOf: hitKey,
+    titleOf: (hit) => hit.command.title,
+    addonOf: (hit) => (isOwn(hit) ? null : hit.addon),
+    recent,
+  }).map(({ kind, name, entries }) => ({
+    kind,
+    title: kind === 'recent' ? MENU_RECENT_TITLE : kind === 'sibling' ? name : ownName,
+    hits: entries,
+  }))
+}
+
+/** Alle Befehle, die zum Getippten passen, der beste zuerst; gleich gute alphabetisch. */
+export function filterCommands(groups: readonly CommandSource[], typed: string): CommandHit[] {
+  const all = byTitle(hitsOf(groups), (hit) => hit.command.title)
   const words = fold(typed).split(/\s+/).filter(Boolean)
   if (!words.length) return all
   return all

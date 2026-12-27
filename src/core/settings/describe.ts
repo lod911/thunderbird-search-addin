@@ -1,9 +1,75 @@
 // Linus-Suche beschreibt ihre Einstellungen für das Einstellungs-Gespräch: dieselben Abschnitte
 // und Zeilen wie im eigenen Dialog «Einstellungen», als Felder, die ein anderes Linus-Add-in
 // zeichnen kann. Das Gegenstück prüft einen Wert, der von dort zurückkommt.
-import type { AccountInfo, Settings } from '../../shared/protocol'
+import { type AccountInfo, DEFAULT_SETTINGS, type Settings } from '../../shared/protocol'
 import { DEFAULT_MARK, DEFAULT_NOT } from './colors'
 import { HEX_COLOR, type SettingField, type SettingSection } from './conversation'
+
+type Choice = 'folderFind' | 'indexFetching' | 'indexQuiet'
+
+/** Was zur Wahl steht, die Vorgabe zuerst; `about` erklärt die Wahl im Tooltip */
+const CHOICES: {
+  [Key in Choice]: readonly { value: Settings[Key]; label: string; about: string }[]
+} = {
+  folderFind: [
+    { value: 'replace', label: 'Ersetzen', about: 'Im Suchfeld steht danach nur noch der Ordner.' },
+    {
+      value: 'keep',
+      label: 'Text behalten, Ordner tauschen',
+      about: 'Deine Suchwörter bleiben stehen, nur Konto und Ordner wechseln.',
+    },
+    {
+      value: 'none',
+      label: 'Nichts verändern',
+      about: 'Der Such-Tab kommt nach vorn, wie er ist.',
+    },
+  ],
+  indexFetching: [
+    { value: 'wait', label: 'Nur warten', about: 'Der Abgleich ruht, bis Thunderbird fertig ist.' },
+    { value: 'throttle', label: 'Nur drosseln', about: 'Der Abgleich liest weiter, mit Pausen.' },
+    {
+      value: 'both',
+      label: 'Warten und drosseln',
+      about:
+        'Konten, bei denen Thunderbird gerade abholt, warten; die anderen werden langsam gelesen.',
+    },
+  ],
+  indexQuiet: [
+    { value: 'throttle', label: 'Nur drosseln', about: 'Der Abgleich liest sofort, mit Pausen.' },
+    {
+      value: 'wait',
+      label: 'Nur warten',
+      about:
+        'Der Abgleich wartet, bis du Maus und Tastatur kurz nicht benutzt, und liest dann mit vollem Tempo.',
+    },
+    {
+      value: 'both',
+      label: 'Warten und drosseln',
+      about: 'Der Abgleich wartet ebenso und liest dann mit Pausen.',
+    },
+  ],
+}
+
+const isChoice = <Key extends Choice>(key: Key, value: unknown): value is Settings[Key] =>
+  CHOICES[key].some((option) => option.value === value)
+
+/**
+ * Die Einstellungen, wie sie gespeichert sind. Was fehlt, bekommt die Vorgabe; eine Wahl, die es
+ * nicht (mehr) gibt, ebenso.
+ */
+export function readSettings(stored: unknown): Settings {
+  const settings: Settings = {
+    ...DEFAULT_SETTINGS,
+    ...(typeof stored === 'object' && stored ? stored : {}),
+  }
+  const reset = <Key extends Choice>(key: Key) => {
+    if (!isChoice(key, settings[key])) settings[key] = DEFAULT_SETTINGS[key]
+  }
+  reset('folderFind')
+  reset('indexFetching')
+  reset('indexQuiet')
+  return settings
+}
 
 export interface DescribeContext {
   /** Je Konto gibt es einen Haken «einlesen» */
@@ -35,6 +101,18 @@ function describe(settings: Settings, context: DescribeContext) {
       typeof value === 'string' && (value === '' || HEX_COLOR.test(value))
         ? { ...settings, [key]: value.toLowerCase() }
         : null,
+  })
+  /** @param lead Wann die Wahl gilt; danach erklärt der Tooltip jede Wahl */
+  const choice = (key: Choice, label: string, lead: string): Entry => ({
+    field: {
+      key,
+      label,
+      kind: 'select',
+      value: settings[key],
+      options: CHOICES[key].map(({ value, label: text }) => ({ value, label: text })),
+      tip: [lead, ...CHOICES[key].map((option) => `${option.label}: ${option.about}`)].join('\n'),
+    },
+    apply: (value) => (isChoice(key, value) ? { ...settings, [key]: value } : null),
   })
   const account = ({ id, name }: AccountInfo): Entry => ({
     field: {
@@ -74,6 +152,11 @@ function describe(settings: Settings, context: DescribeContext) {
           'hideSearchMenus',
           'Thunderbirds Menüeinträge «Nachrichten suchen …» und «Adressen suchen …» ausblenden',
         ),
+        choice(
+          'folderFind',
+          'Strg+F bei offenem Such-Tab',
+          'Was Strg+F über einem Ordner tut, wenn der Such-Tab schon offen ist.',
+        ),
       ],
     },
     {
@@ -107,6 +190,16 @@ function describe(settings: Settings, context: DescribeContext) {
           'readAttachments',
           'Inhalt von Anhängen einlesen',
           'PDF, Word, Excel, PowerPoint, OpenDocument und Textdateien.',
+        ),
+        choice(
+          'indexFetching',
+          'Während Thunderbird abholt',
+          'Was der Abgleich des Verzeichnisses tut, solange Thunderbird Mails abholt.',
+        ),
+        choice(
+          'indexQuiet',
+          'Wenn Thunderbird ruhig ist',
+          'Was der Abgleich des Verzeichnisses tut, wenn Thunderbird gerade nichts abholt.',
         ),
         ...context.accounts.map(account),
       ],

@@ -94,11 +94,18 @@ describe('manifest.json', () => {
     })
   })
 
-  it('lädt in Add-in-Seiten nichts von aussen: Alles bleibt auf dem Gerät', () => {
+  it('öffnet über den Schraubenschlüssel der Add-on-Verwaltung einen eigenen Tab mit den Einstellungen, nicht den Such-Tab', () => {
+    expect(manifest.options_ui).toEqual({ page: 'search/settings.html', open_in_tab: true })
+  })
+
+  it('lädt in Add-in-Seiten nichts von aussen; ins Netz geht nur die Frage nach den eigenen Versionen', () => {
     const csp = String(manifest.content_security_policy)
     expect(csp).toContain("script-src 'self'")
-    expect(csp).toContain("connect-src 'self'")
-    expect(csp.match(/https?:|wss?:|\*/g)).toBeNull()
+    // Der veröffentlichte Change-Log für «Über», siehe background/published-changelog.test.ts
+    expect(csp).toContain(
+      "connect-src 'self' https://api.github.com/repos/lod911/thunderbird-search-addin/",
+    )
+    expect(csp.match(/https?:|wss?:|\*/g)).toEqual(['https:'])
   })
 
   it('findet jeden __MSG_…__-Schlüssel in _locales/de', () => {

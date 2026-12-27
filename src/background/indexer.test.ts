@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeStore, fakeTb } from '../../tests/support/fake-tb'
-import { DEFAULT_SETTINGS } from '../shared/protocol'
-import { Indexer, READ_TIMEOUT_MS, RETRY_MS } from './indexer'
+import { DEFAULT_SETTINGS, type Settings } from '../shared/protocol'
+import { Indexer, READ_TIMEOUT_MS, RETRY_MS, SETTLE_MS, START_GRACE_MS } from './indexer'
 
 const mails = (count: number, prefix = 'Mail') =>
   Array.from({ length: count }, (_, at) => ({ subject: `${prefix} ${at + 1}` }))
@@ -11,6 +11,10 @@ const withText = (indexer: Indexer): string[] =>
     .filter((entry) => entry.live && entry.doc.art === 'mail' && entry.doc.textDa)
     .map((entry) => entry.doc.titel)
     .sort()
+
+/** Ohne die Schonfrist nach dem Start, damit die Tests gleich lesen */
+const create = (fake: ReturnType<typeof fakeTb>, settings: Partial<Settings> = {}): Indexer =>
+  new Indexer(fake.tb, fakeStore(), { ...DEFAULT_SETTINGS, ...settings }, { graceMs: 0 })
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -29,7 +33,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(3) }] },
     ])
     fake.silent.add('Mail 2')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 2000)
 
@@ -46,7 +50,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(2) }] },
     ])
     fake.silent.add('Mail 1')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 2000)
 
@@ -64,7 +68,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(1, 'Hängt') }] },
     ])
     fake.silent.add('Hängt 1')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     vi.setSystemTime(new Date('2026-12-26T10:00:00Z'))
     void indexer.start()
     await vi.advanceTimersByTimeAsync(5000)
@@ -87,7 +91,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       },
     ])
     fake.silentFolders.add('Stumm')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 4000)
 
@@ -111,7 +115,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       },
     ])
     fake.silentFolders.add('Stumm')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 4000)
 
@@ -128,7 +132,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Stumm', mails: mails(2, 'Spät') }] },
     ])
     fake.silentFolders.add('Stumm')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 4000)
     expect(indexer.status().accounts[0]?.failedFolders).toEqual(['Stumm'])
@@ -146,7 +150,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
     const fake = fakeTb([
       { id: 'a1', name: 'Firma', folders: [{ name: 'Ablage', mails: mails(3, 'Viel') }] },
     ])
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(4000)
 
@@ -166,7 +170,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
         ],
       },
     ])
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(4000)
 
@@ -180,7 +184,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(20) }] },
     ])
     fake.state.isDown = true
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(2000)
 
@@ -204,7 +208,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(2) }] },
     ])
     fake.silent.add('Mail 2')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 2000)
     expect(indexer.status().failed).toBe(1)
@@ -222,7 +226,7 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
       { id: 'a2', name: 'Flink', folders: [{ name: 'Posteingang', mails: mails(3, 'Schnell') }] },
     ])
     fake.silent.add('Hängt 1')
-    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    const indexer = create(fake)
     void indexer.start()
     await vi.advanceTimersByTimeAsync(3000)
 
@@ -230,5 +234,190 @@ describe('Einlesen, wenn Thunderbird nicht antwortet', () => {
     const [silent, quick] = indexer.status().accounts
     expect(silent?.phase).toBe('text')
     expect(quick?.phase).toBe('fertig')
+  })
+})
+
+describe('Rücksicht auf Thunderbird', () => {
+  const inbox = (id: string, name: string, count = 2) => ({
+    id,
+    name,
+    folders: [{ name: `Eingang ${name}`, mails: mails(count, name) }],
+  })
+
+  it('liest weder Ordner noch Texte, solange Thunderbird abholt, und danach alles (R4)', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma'), inbox('a2', 'Privat')])
+    fake.state.busy = ['a1']
+    const indexer = create(fake)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fake.asked).toEqual([])
+    expect(fake.read).toEqual([])
+    expect(indexer.status()).toMatchObject({ state: 'abgleich', waitsFor: 'fetching' })
+
+    fake.state.busy = []
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(withText(indexer)).toEqual(['Firma 1', 'Firma 2', 'Privat 1', 'Privat 2'])
+    expect(indexer.status()).toMatchObject({ state: 'bereit', waitsFor: null })
+  })
+
+  it('«Warten und drosseln» liest die Konten, die Thunderbird schon abgeholt hat', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma'), inbox('a2', 'Privat')])
+    fake.state.busy = ['a1']
+    const indexer = create(fake, { indexFetching: 'both' })
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(withText(indexer)).toEqual(['Privat 1', 'Privat 2'])
+  })
+
+  it('wartet nach dem Start eine Schonfrist, bis Thunderbird mit dem Abholen begonnen hat', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma')])
+    const indexer = new Indexer(fake.tb, fakeStore(), DEFAULT_SETTINGS)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(START_GRACE_MS - 1000)
+    expect(fake.asked).toEqual([])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(withText(indexer)).toEqual(['Firma 1', 'Firma 2'])
+  })
+
+  it('kommen gerade Mails an, gilt das Konto noch eine Weile als beschäftigt', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma', 40)])
+    fake.state.readMs = 40
+    const indexer = create(fake)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(1000)
+    fake.changeFolder('a1://Eingang Firma', { totalMessageCount: 41 })
+    await vi.advanceTimersByTimeAsync(1500)
+    const before = fake.read.length
+    await vi.advanceTimersByTimeAsync(SETTLE_MS - 4000)
+    expect(fake.read.length).toBe(before)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(withText(indexer)).toHaveLength(40)
+  })
+
+  it('«Nur warten» im ruhigen Thunderbird liest erst, wenn der User kurz ruht (R5)', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma')])
+    const indexer = create(fake, { indexQuiet: 'wait' })
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(fake.read).toEqual([])
+    expect(indexer.status().waitsFor).toBe('user')
+
+    fake.state.idleMs = 60_000
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(withText(indexer)).toEqual(['Firma 1', 'Firma 2'])
+  })
+
+  it.each([
+    ['kurze', 5],
+    ['lange', 200],
+  ])(
+    'drosselt: %s Mails lesen alle Konten zusammen in einem Viertel der Zeit',
+    async (_, readMs) => {
+      const fake = fakeTb([inbox('a1', 'Firma', 1000), inbox('a2', 'Privat', 1000)])
+      fake.state.readMs = readMs
+      void create(fake).start()
+      await vi.advanceTimersByTimeAsync(1000)
+      const before = fake.read.length
+      await vi.advanceTimersByTimeAsync(20_000)
+      const share = ((fake.read.length - before) * readMs) / 20_000
+      expect(share).toBeGreaterThan(0.2)
+      expect(share).toBeLessThan(0.3)
+    },
+  )
+
+  it('was der User sucht, unterbricht auch eine Reihe kurzer Mails', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma', 100)])
+    const indexer = create(fake)
+    void indexer.start()
+    await vi.waitFor(() => expect(fake.read.length).toBeGreaterThan(1), { interval: 1 })
+    const wanted = indexer.index.entries.find((entry) => entry.doc.titel === 'Firma 1')
+    const before = fake.read.length
+    indexer.prioritize([wanted?.doc.key ?? ''])
+    await vi.advanceTimersByTimeAsync(300)
+    // Höchstens die Mail, die gerade gelesen wird, kommt noch davor
+    expect(fake.read.indexOf('Firma 1')).toBeGreaterThanOrEqual(before)
+    expect(fake.read.indexOf('Firma 1')).toBeLessThanOrEqual(before + 1)
+  })
+
+  it('was der User gerade sucht, kommt sofort, auch wenn der Abgleich wartet', async () => {
+    const fake = fakeTb([inbox('a1', 'Firma', 5)])
+    const indexer = create(fake, { indexQuiet: 'wait' })
+    fake.state.idleMs = 60_000
+    fake.silent.add('Firma 5')
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(2000)
+    // Der User ist zurück: Der Abgleich wartet, seine Suche nicht
+    fake.state.idleMs = 0
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 2000)
+    const missing = indexer.index.entries.find((entry) => entry.doc.titel === 'Firma 1')
+    expect(missing?.doc.textDa).toBeFalsy()
+    indexer.prioritize([missing?.doc.key ?? ''])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(withText(indexer)).toEqual(['Firma 1'])
+  })
+})
+
+describe('Lokal vor Server (R6)', () => {
+  it('liest zuerst alle Mails, die Thunderbird schon hat, dann die vom Server', async () => {
+    const fake = fakeTb([
+      { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(6) }] },
+    ])
+    fake.remote.add('Mail 6')
+    fake.remote.add('Mail 3')
+    const indexer = create(fake)
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.read).toEqual(['Mail 5', 'Mail 4', 'Mail 2', 'Mail 1', 'Mail 6', 'Mail 3'])
+    expect(indexer.status().state).toBe('bereit')
+  })
+
+  it('holt nichts vom Server, solange Thunderbird abholt, auch wenn es sonst mitliest', async () => {
+    const fake = fakeTb([
+      { id: 'a1', name: 'Firma', folders: [{ name: 'Posteingang', mails: mails(3) }] },
+    ])
+    fake.remote.add('Mail 2')
+    fake.state.busy = ['a1']
+    const indexer = create(fake, { indexFetching: 'throttle' })
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(fake.read).toEqual(['Mail 3', 'Mail 1'])
+
+    fake.state.busy = []
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fake.read).toEqual(['Mail 3', 'Mail 1', 'Mail 2'])
+  })
+})
+
+describe('Änderungen an Ordnern', () => {
+  const three = () =>
+    fakeTb([
+      {
+        id: 'a1',
+        name: 'Firma',
+        folders: ['A', 'B', 'C'].map((name) => ({ name, mails: mails(1, name) })),
+      },
+    ])
+
+  it('während des Abgleichs lesen nur den geänderten Ordner erneut, nicht alles von vorn (R7)', async () => {
+    const fake = three()
+    // Bei B stockt der Abgleich; inzwischen ändert sich der schon gelesene Ordner A
+    fake.silentFolders.add('B')
+    const indexer = create(fake, { indexFetching: 'throttle' })
+    void indexer.start()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fake.asked).toEqual(['A', 'B'])
+    fake.changeFolder('a1://A', { totalMessageCount: 2 })
+    await vi.advanceTimersByTimeAsync(3 * READ_TIMEOUT_MS)
+    expect(fake.asked).toEqual(['A', 'B', 'C', 'A'])
+    expect(indexer.status().state).toBe('bereit')
+  })
+
+  it('lesen den Ordner nicht erneut, wenn nur eine Mail gelesen wurde', async () => {
+    const fake = three()
+    void create(fake).start()
+    await vi.advanceTimersByTimeAsync(5000)
+    fake.changeFolder('a1://B', { unreadMessageCount: 0 })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fake.asked).toEqual(['A', 'B', 'C'])
   })
 })

@@ -23,6 +23,8 @@ interface SettingsProps {
   /** Öffnet «Abgleich im Einzelnen» */
   onSync: () => void
   onClose: () => void
+  /** Der Dialog ist der einzige Inhalt eines Tabs (`SettingsPage`) */
+  asPage?: boolean
 }
 
 /** Was die eigenen Abschnitte ohne Felder brauchen */
@@ -93,7 +95,7 @@ const asSibling = (group: SettingsGroup | null | undefined): SiblingSettings | n
     ? { addonId: group.addonId, name: group.name, sections: group.sections }
     : null
 
-export function SettingsDialog({ client, status, onSync, onClose }: SettingsProps) {
+export function SettingsDialog({ client, status, onSync, onClose, asPage = false }: SettingsProps) {
   const [own, setOwn] = useState<SettingsGroup | null>(null)
   // Eine Frage ans Hintergrundskript für alle: Es fragt die anderen Add-ins
   const all = useMemo(() => client.call('allSettings', null), [client])
@@ -142,6 +144,7 @@ export function SettingsDialog({ client, status, onSync, onClose }: SettingsProp
         siblingHint={(_, name) =>
           `Diese Einstellungen gehören zum Add-in ${name} und gelten sofort.`
         }
+        asPage={asPage}
         onClose={onClose}
       />
     </Services.Provider>

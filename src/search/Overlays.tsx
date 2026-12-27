@@ -1,5 +1,6 @@
 // Was über oder unter der Suche liegt: Rechtsklick-Menü, Statusleiste und Meldung.
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { WAIT_TEXT } from '../core/pace'
 import { exclude } from '../core/query'
 import type { Doc } from '../core/types'
 import type { Settings, Status } from '../shared/protocol'
@@ -132,6 +133,7 @@ export function StatusBar({ status, settings, toast, onPause, onDetail }: BarPro
   const failed = (status?.accounts ?? []).filter((account) => account.phase === 'fehler')
   const counts = status?.counts
   const state = status?.state ?? 'laden'
+  const waiting = status?.waitsFor ? WAIT_TEXT[status.waitsFor] : null
   return (
     <footer class="status">
       {toast ? (
@@ -153,12 +155,12 @@ export function StatusBar({ status, settings, toast, onPause, onDetail }: BarPro
       >
         <Icon
           name={state === 'bereit' ? 'check' : state === 'pause' ? 'pause' : 'sync'}
-          cls={state === 'abgleich' || state === 'laden' ? 'spin' : ''}
+          cls={(state === 'abgleich' && !waiting) || state === 'laden' ? 'spin' : ''}
         />
         {state === 'laden'
           ? 'Verzeichnis wird geladen …'
           : state === 'abgleich'
-            ? 'Abgleich läuft'
+            ? (waiting ?? 'Abgleich läuft')
             : state === 'pause'
               ? 'Abgleich angehalten'
               : 'Verzeichnis aktuell'}

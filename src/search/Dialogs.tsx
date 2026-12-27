@@ -2,7 +2,15 @@
 // «Einstellungen» steht in `Settings.tsx`.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { type CommandHit, filterCommands } from '../core/commands/filter'
+import {
+  type CommandHit,
+  filterCommands,
+  groupCommands,
+  hitKey,
+  LOCAL_COMMANDS,
+} from '../core/commands/filter'
+import { loadRecentCommands, rememberCommand } from '../core/commands/recent'
+import { WAIT_TEXT } from '../core/pace'
 import type { LogEntry } from '../core/sync-log'
 import type { AccountStatus, CommandGroup, Settings, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
@@ -66,6 +74,9 @@ const STATE_TEXT: Record<Status['state'], string> = {
   pause: 'Der Abgleich ist angehalten.',
 }
 
+const stateText = ({ state, waitsFor }: Status): string =>
+  state === 'abgleich' && waitsFor ? `${WAIT_TEXT[waitsFor]}.` : STATE_TEXT[state]
+
 const seconds = (ms: number): string => {
   const total = Math.max(0, Math.round(ms / 1000))
   return total < 90 ? `${total} s` : `${Math.round(total / 60)} min`
@@ -115,7 +126,7 @@ export function SyncDialog({ client, status, settings, onPause, onClose }: SyncP
     <Shell title="Abgleich im Einzelnen" cls="sync" onClose={onClose}>
       <div class="content">
         <p class="lead">
-          <b>{status ? STATE_TEXT[status.state] : 'Stand wird geladen …'}</b>{' '}
+          <b>{status ? stateText(status) : 'Stand wird geladen …'}</b>{' '}
           {status ? (
             <span class="dim">
               Text fehlt noch bei {formatCount(status.textMissing)} Mails · Inhalt fehlt bei{' '}
@@ -278,8 +289,6 @@ interface CommandsProps {
   onClose: () => void
 }
 
-const LOCAL = 'hier'
-
 /** Strg+Umschalt+P: die Befehle dieses Tabs und aller Linus-Add-ins, mit Tippen zu finden */
 export function CommandMenu({ client, local, onClose }: CommandsProps) {
   const [groups, setGroups] = useState<CommandGroup[]>([])
@@ -293,19 +302,21 @@ export function CommandMenu({ client, local, onClose }: CommandsProps) {
     void client.call('allCommands', null).then(setGroups)
   }, [client])
 
+  const [recent] = useState(() => loadRecentCommands(localStorage))
   const [own, ...others] = groups
-  const hits = filterCommands(
-    [
-      ...(own ? [own] : []),
-      {
-        addonId: LOCAL,
-        name: 'Linus-Suche',
-        commands: local.map((each, i) => ({ ...each, id: String(i) })),
-      },
-      ...others,
-    ],
-    typed,
-  )
+  const sources = [
+    ...(own ? [own] : []),
+    {
+      addonId: LOCAL_COMMANDS,
+      name: own?.name ?? 'Linus-Suche',
+      commands: local.map((each, i) => ({ ...each, id: String(i) })),
+    },
+    ...others,
+  ]
+  // Ohne Eingabe in Gruppen, mit Eingabe der beste Treffer zuerst
+  const shown = typed.trim() ? null : groupCommands(sources, recent)
+  const hits = shown ? shown.flatMap((group) => group.hits) : filterCommands(sources, typed)
+  const places = new Map(hits.map((hit, i) => [hit, i]))
   const at = Math.min(active, hits.length - 1)
 
   useEffect(() => {
@@ -315,8 +326,30 @@ export function CommandMenu({ client, local, onClose }: CommandsProps) {
   const run = (hit: CommandHit | undefined) => {
     if (!hit) return
     onClose()
-    if (hit.addonId === LOCAL) local[Number(hit.command.id)]?.run()
+    rememberCommand(localStorage, hitKey(hit))
+    if (hit.addonId === LOCAL_COMMANDS) local[Number(hit.command.id)]?.run()
     else void client.call('runCommand', { addonId: hit.addonId, id: hit.command.id })
+  }
+  const line = (hit: CommandHit) => {
+    const i = places.get(hit) ?? 0
+    return (
+      <div
+        class={`it${i === at ? ' on' : ''}`}
+        key={`${hit.addonId}:${hit.command.id}`}
+        role="option"
+        tabIndex={-1}
+        aria-selected={i === at}
+        onMouseMove={() => setActive(i)}
+        onClick={() => run(hit)}
+        onKeyDown={() => {}}
+      >
+        <span class="t">{hit.command.title}</span>
+        {hit.command.hint ? <span class="dim cut">{hit.command.hint}</span> : null}
+        <span class="grow" />
+        {hit.command.keys ? <Kbd>{hit.command.keys}</Kbd> : null}
+        <span class="from dim">{hit.addon}</span>
+      </div>
+    )
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -359,24 +392,14 @@ export function CommandMenu({ client, local, onClose }: CommandsProps) {
           />
         </div>
         <div class="cmdlist" role="listbox" aria-label="Befehle" ref={list}>
-          {hits.map((hit, i) => (
-            <div
-              class={`it${i === at ? ' on' : ''}`}
-              key={`${hit.addonId}:${hit.command.id}`}
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === at}
-              onMouseMove={() => setActive(i)}
-              onClick={() => run(hit)}
-              onKeyDown={() => {}}
-            >
-              <span class="t">{hit.command.title}</span>
-              {hit.command.hint ? <span class="dim cut">{hit.command.hint}</span> : null}
-              <span class="grow" />
-              {hit.command.keys ? <Kbd>{hit.command.keys}</Kbd> : null}
-              <span class="from dim">{hit.addon}</span>
-            </div>
-          ))}
+          {shown
+            ? shown.flatMap((group) => [
+                <div class="grp" role="presentation" key={`grp ${group.kind} ${group.title}`}>
+                  {group.title}
+                </div>,
+                ...group.hits.map(line),
+              ])
+            : hits.map(line)}
           {hits.length ? null : <p class="dim">Kein Befehl passt.</p>}
         </div>
         <div class="keys">

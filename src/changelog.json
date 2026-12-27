@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.4.0",
+    "date": "2026-12-27",
+    "changes": [
+      "Behoben: Der Abgleich begann bei jeder neuen Mail in irgendeinem Ordner ganz von vorn. Jetzt liest er nur den Ordner, in dem sich etwas geändert hat.",
+      "Neu nimmt der Abgleich Rücksicht: Solange Thunderbird Mails abholt, wartet er; sonst liest er mit Pausen. Beides lässt sich in den Einstellungen unter «Verzeichnis» ändern. Zuerst liest er, was schon auf dem Gerät liegt, den Rest danach langsam vom Server. Die Leiste unten sagt, worauf er wartet.",
+      "Geändert: Ist der Such-Tab schon offen, lässt Strg+Umschalt+F deine Eingabe stehen und setzt den Cursor ans Ende.",
+      "Neu in den Einstellungen unter «Bedienung»: was Strg+F über einem Ordner bei offenem Such-Tab tut (ersetzen, nur den Ordner tauschen, nichts verändern).",
+      "Geändert: Das Befehlsmenü steht ohne Suchwort in Gruppen: «Zuletzt verwendet», Linus-Suche, dann die anderen Linus-Add-ins.",
+      "Neu öffnet der Schraubenschlüssel in der Add-on-Verwaltung die Einstellungen in einem eigenen Tab; der Such-Tab geht dafür nicht mehr auf.",
+      "Geändert: In den Einstellungen steht unter «Über» die Lasche «Über» zuerst. Unter «Change-Log» steht neu, ob es eine neuere Version gibt (gelesen bei GitHub).",
+      "Das README erklärt jede Berechtigung und nennt jede Verbindung ins Internet."
+    ]
+  },
+  {
     "version": "0.3.0",
     "date": "2026-12-26",
     "changes": [

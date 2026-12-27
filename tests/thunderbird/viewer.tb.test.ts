@@ -63,19 +63,21 @@ describe.skipIf(!hasViewer)('Anhänge zeigt Linus-Mail-Viewer', () => {
     expect(await client.texts('.setd .setn [id^="settings-tab-viewer-"]')).toEqual(['Über'])
 
     await client.click('.setd #settings-tab-viewer-about')
-    await client.waitForText('.setd .abt .apan', `Installiert: Version ${version}`)
+    await client.waitForText('.setd .abt .apan', 'Based on Linus-Mail-Viewer')
     expect(await client.texts('.setd .abt [role="tab"]')).toEqual([
+      'Über',
       'Change-Log',
       '3rd-Party Libraries',
-      'Über',
     ])
+    await client.click('.setd #about-tab-changelog')
+    await client.waitForText('.setd .abt .apan', `Installiert: Version ${version}`)
     await client.click('.setd #about-tab-about')
     await client.waitForText('.setd .abt .apan', 'Based on Linus-Mail-Viewer')
     await client.screenshot('72-ueber-linus-mail-viewer.png')
 
     // Die eigene Gruppe endet ebenso mit «Über»
     await client.click('.setd #settings-tab-about')
-    await client.waitForText('.setd .abt .apan', 'Installiert: Version')
+    await client.waitForText('.setd .abt .apan', 'Based on Linus-Suche')
     await client.click('.setd button[aria-label="Schliessen"]')
   })
 })

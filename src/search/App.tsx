@@ -2,6 +2,7 @@
 // wird im Hintergrund, wo das Verzeichnis im Speicher liegt.
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { type ColumnFilter, GROUPS, type GroupKey, type Sort, toggleGroup } from '../core/engine'
+import { nextQuery } from '../core/find-again'
 import { append, CRITERIA, parse, SCOPE_KEYS, without, withoutKey } from '../core/query'
 import { markColorOf } from '../core/settings/colors'
 import type { Detail, RowData, SearchResult, Settings, Status } from '../shared/protocol'
@@ -26,7 +27,6 @@ const REMEMBER_MS = 2500
 interface Props {
   client: Client
   initialQuery: string
-  withSettings: boolean
 }
 
 interface Toast {
@@ -41,8 +41,10 @@ const messages = (globalThis as unknown as { messenger: { messages: Messages } }
 
 const NO_FILTER: ColumnFilter = {}
 
-export function App({ client, initialQuery, withSettings }: Props) {
+export function App({ client, initialQuery }: Props) {
   const [query, setQuery] = useState(initialQuery)
+  const queryRef = useRef(query)
+  queryRef.current = query
   const [prefs, setPrefsState] = useState(loadPrefs)
   const [sort, setSort] = useState<Sort[]>([])
   const [filter, setFilter] = useState<ColumnFilter>(NO_FILTER)
@@ -54,7 +56,7 @@ export function App({ client, initialQuery, withSettings }: Props) {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [isSettings, setIsSettings] = useState(withSettings)
+  const [isSettings, setIsSettings] = useState(false)
   const [isSync, setIsSync] = useState(false)
   const [isCommands, setIsCommands] = useState(false)
   const [menu, setMenu] = useState<{
@@ -160,7 +162,6 @@ export function App({ client, initialQuery, withSettings }: Props) {
 
   // Beim Öffnen steht der Cursor im Suchfeld, hinter einem mitgebrachten Suchraum
   useEffect(() => {
-    if (withSettings) return
     const field = input.current
     field?.focus()
     field?.setSelectionRange(field.value.length, field.value.length)
@@ -176,13 +177,18 @@ export function App({ client, initialQuery, withSettings }: Props) {
       if (push.push === 'status') setStatus(push.status)
       else if (push.push === 'settings') takeSettings(push.settings)
       else if (push.push === 'open-settings') setIsSettings(true)
-      else if (push.push === 'query') {
-        setQuery(push.query)
-        setSort([])
-        setSelected(null)
+      else if (push.push === 'query' || push.push === 'find') {
+        const old = queryRef.current
+        const next = push.push === 'query' ? push.query : nextQuery(old, push.scope, push.mode)
+        // Bleibt die Eingabe, bleiben auch Sortierung und gewählter Treffer
+        if (push.push === 'query' || next !== old) {
+          setQuery(next)
+          setSort([])
+          setSelected(null)
+        }
         setTimeout(() => {
           input.current?.focus()
-          input.current?.setSelectionRange(push.query.length, push.query.length)
+          input.current?.setSelectionRange(next.length, next.length)
         }, 0)
       } else if (!refreshTimer.current) {
         // Das Verzeichnis hat sich geändert: die Suche still auffrischen, ohne zu springen

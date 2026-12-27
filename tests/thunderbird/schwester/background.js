@@ -18,6 +18,7 @@ const CALLS = [
   { type: 'setSetting', key: 'hideSearchBar', value: true },
   { type: 'setSetting', key: 'hideSearchBar', value: 'ja' },
   { type: 'setSetting', key: 'hideSearchBar', value: false },
+  { type: 'runCommand', id: 'settings' },
 ]
 let next = 0
 

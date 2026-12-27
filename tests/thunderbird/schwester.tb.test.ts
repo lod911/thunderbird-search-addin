@@ -150,6 +150,11 @@ describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab',
     await client.click('.searchbar button.cmd')
     await client.waitForText('.dialog.commands .it', 'Neuer Termin')
     const lines = await client.texts('.dialog.commands .it')
+    // Ohne Suchwort in Gruppen: erst Linus-Suche, dann die anderen Add-ins
+    expect(await client.texts('.dialog.commands .cmdlist .grp')).toEqual([
+      'Linus-Suche',
+      'Linus-Kalender',
+    ])
     expect(
       lines.some((line) => line.includes('Direkt Suche') && line.includes('Linus-Suche')),
     ).toBe(true)
@@ -173,6 +178,13 @@ describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab',
     await client.focusPage('input.q')
     await client.keys(['p'], [KEY.control, KEY.shift])
     await client.waitFor('Befehle', async () => (await client.count('.dialog.commands')) === 1)
+    // Was eben ausgeführt wurde, steht jetzt zuoberst
+    await client.waitForText('.dialog.commands .cmdlist .grp', 'Zuletzt verwendet')
+    expect((await client.texts('.dialog.commands .cmdlist > *')).slice(0, 2)).toEqual([
+      'Zuletzt verwendet',
+      expect.stringContaining('Linus-Aufgaben öffnen'),
+    ])
+    await client.screenshot('62-befehle-zuletzt.png')
     await client.page(`
       content.document.querySelector('.dialog.commands input').dispatchEvent(
         new content.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`)
@@ -187,5 +199,27 @@ describe('Linus-Suche fragt: Einstellungen und Befehle der anderen im Such-Tab',
     await client.click('.preview .acts button', 'Im Kalender')
     await client.waitFor('gezeigt', async () => (await sisterTitle()).includes('"type":"showItem"'))
     expect(await sisterTitle()).toContain('"target":"calendar"')
+  })
+})
+
+describe('Befehl «Einstellungen» aus einem anderen Add-in, ohne offenen Such-Tab', () => {
+  it('öffnet einen Tab nur mit dem Dialog, keinen Such-Tab', async () => {
+    await client.chrome(
+      'for (const tab of tabmail().tabInfo.filter(isSearchTab)) tabmail().closeTab(tab);',
+    )
+    await client.waitFor('Such-Tabs zu', async () => (await client.tabCount()) === 0)
+
+    expect(JSON.parse(await answerOf(12))).toEqual({ ok: true })
+    await client.waitFor('Tab «Einstellungen»', async () =>
+      (await client.currentTab()).url.endsWith('/search/settings.html'),
+    )
+    await client.waitForText('.lsd.page .setd h2', 'Einstellungen')
+    expect(await client.tabCount()).toBe(0)
+    expect(await client.texts('.setd .tabs button.grp')).toEqual(['Linus-Suche', 'Linus-Kalender'])
+    await client.click('.setd button[aria-label="Schliessen"]')
+    await client.waitFor(
+      'Tab zu',
+      async () => !(await client.currentTab()).url.endsWith('/search/settings.html'),
+    )
   })
 })

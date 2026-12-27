@@ -7,14 +7,13 @@ import {
   type OwnCommandId,
 } from '../core/commands/conversation'
 import { criterionText } from '../core/query'
-import { describeSettings, withSetting } from '../core/settings/describe'
+import { describeSettings, readSettings, withSetting } from '../core/settings/describe'
 import { withTimeout } from '../core/sync-log'
 import { answerAbout } from '../linus-common/about'
 import { LINUS_SEARCH_ID } from '../linus-common/addons'
 import {
   type CallName,
   type Calls,
-  DEFAULT_SETTINGS,
   PORT_NAME,
   type Reply,
   type Request,
@@ -25,6 +24,7 @@ import { describeAbout } from './about'
 import { Actions, type AskAddon } from './actions'
 import { Indexer } from './indexer'
 import { loadMailView } from './mail-view'
+import { loadPublishedChangelog } from './published-changelog'
 import { Session } from './session'
 import { createSettingsBridge } from './settings-bridge'
 import {
@@ -38,6 +38,8 @@ import { Store } from './store'
 import { type Place, type QuickDetails, type QuickPlace, type TbPort, tb } from './tb'
 
 const SEARCH_PAGE = 'search/search.html'
+/** Der Tab, der nur den Dialog «Einstellungen» zeigt; ihn öffnet auch der Schraubenschlüssel */
+const SETTINGS_PAGE = 'search/settings.html'
 const QUICK_PAGE = 'quick/quick.html'
 const QUICK_SIZE = { width: 760, height: 520 }
 /** So lange darf ein anderes Linus-Add-in für eine Antwort brauchen */
@@ -48,8 +50,7 @@ const safely = (name: string, run: () => Promise<void>) =>
   void run().catch((error: unknown) => console.error(`[Linus-Suche] ${name}`, error))
 
 async function loadSettings(): Promise<Settings> {
-  const stored = (await tb.storage.local.get('settings')).settings
-  return { ...DEFAULT_SETTINGS, ...(typeof stored === 'object' && stored ? stored : {}) }
+  return readSettings((await tb.storage.local.get('settings')).settings)
 }
 
 let settings = await loadSettings()
@@ -107,7 +108,8 @@ async function saveSettings(next: Settings): Promise<void> {
   safely('Einstellungen', () => indexer.applySettings(settings))
 }
 
-const describeSelf = () => describeAbout(ownName(), tb.runtime.getManifest().version)
+const describeSelf = () =>
+  describeAbout(ownName(), tb.runtime.getManifest().version, loadPublishedChangelog)
 const describeContext = () => ({ accounts: indexer.accountList() })
 const ownSettings = (): SettingsGroup => ({
   addonId: null,
@@ -144,14 +146,17 @@ function scopeOf(place: Place): string {
   }
 }
 
-/** Der offene Such-Tab, falls es einen gibt */
-function searchClient(): Client | null {
+/** Der offene Tab mit dieser Seite, falls es einen gibt */
+function pageClient(page: string): Client | null {
   for (const client of clients) {
     const tab = client.port.sender?.tab
-    if (tab?.id !== undefined && tab.url?.includes(SEARCH_PAGE)) return client
+    if (tab?.id !== undefined && tab.url?.includes(page)) return client
   }
   return null
 }
+
+/** Der offene Such-Tab, falls es einen gibt */
+const searchClient = (): Client | null => pageClient(SEARCH_PAGE)
 
 async function showTab(client: Client): Promise<void> {
   const tab = client.port.sender?.tab
@@ -178,11 +183,29 @@ async function openSearch(query: string, isNew: boolean): Promise<void> {
   open.port.postMessage({ push: 'query', query } satisfies Reply)
 }
 
-async function openSettings(): Promise<void> {
+/** Strg+F und Strg+Umschalt+F: Im offenen Such-Tab entscheidet die Einstellung, was stehen bleibt */
+async function findAt(place: Place): Promise<void> {
+  const scope = scopeOf(place)
   const open = searchClient()
-  if (!open) return createTab(`${tb.runtime.getURL(SEARCH_PAGE)}?einstellungen=1`)
+  if (!open) return createTab(searchUrl(scope))
   await showTab(open)
-  open.port.postMessage({ push: 'open-settings' } satisfies Reply)
+  open.port.postMessage({ push: 'find', scope, mode: settings.folderFind } satisfies Reply)
+}
+
+/**
+ * «Einstellungen öffnen» aus dem Befehlsmenü eines anderen Add-ins: im offenen Such-Tab, sonst in
+ * einem eigenen Tab, der nur den Dialog zeigt. Einen Such-Tab öffnet das nicht.
+ */
+async function openSettings(): Promise<void> {
+  const search = searchClient()
+  if (search) {
+    await showTab(search)
+    search.port.postMessage({ push: 'open-settings' } satisfies Reply)
+    return
+  }
+  const open = pageClient(SETTINGS_PAGE)
+  if (open) return showTab(open)
+  return createTab(tb.runtime.getURL(SETTINGS_PAGE))
 }
 
 let quick: { id: number; area: QuickPlace['area'] } | null = null
@@ -242,8 +265,7 @@ async function showQuick(details?: QuickDetails): Promise<void> {
   quick = created.id === undefined ? null : { id: created.id, area: place.area }
 }
 
-const openSearchHere = async (): Promise<void> =>
-  openSearch(scopeOf(await tb.searchTools.currentPlace()), false)
+const openSearchHere = async (): Promise<void> => findAt(await tb.searchTools.currentPlace())
 
 const OWN_RUN: Record<OwnCommandId, () => Promise<void>> = {
   search: openSearchHere,
@@ -253,7 +275,7 @@ const OWN_RUN: Record<OwnCommandId, () => Promise<void>> = {
 }
 
 tb.searchTools.onFind.addListener((place) => {
-  safely('Strg+F', () => openSearch(scopeOf(place), false))
+  safely('Strg+F', () => findAt(place))
 })
 tb.searchTools.onQuick.addListener((details) => {
   safely('Schnellfeld', () => openQuick(details))
@@ -297,7 +319,7 @@ tb.runtime.onMessageExternal.addListener((message, sender) => {
   return (
     answerSettings(message, sender.id) ??
     answerCommands(message, sender.id) ??
-    answerAbout(LINUS_SEARCH_ID, async () => describeSelf(), message, sender.id) ??
+    answerAbout(LINUS_SEARCH_ID, describeSelf, message, sender.id) ??
     answerLegacy(message)
   )
 })

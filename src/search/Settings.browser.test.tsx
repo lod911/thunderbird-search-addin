@@ -101,6 +101,7 @@ const calendar = (view = 'week'): SettingsGroup => ({
 
 const status = {
   state: 'bereit',
+  waitsFor: null,
   counts: { mail: 1200, anhang: 30, termin: 4, aufgabe: 5, kontakt: 60 },
   accounts: [],
   textMissing: 0,
@@ -248,25 +249,24 @@ describe('Einstellungen im Such-Tab: der gemeinsame Dialog', () => {
     expect(ownTabs).toEqual(['Bedienung', 'Aussehen', 'Abgleich', 'Über'])
   })
 
-  it('zeigt unter «Über» Change-Log, 3rd-Party Libraries und Über als Laschen', async () => {
+  it('zeigt unter «Über» die Laschen Über, Change-Log und 3rd-Party Libraries, «Über» zuerst', async () => {
     const { call } = await show()
     $('#settings-tab-about')?.click()
     await settled()
     expect(call).toHaveBeenCalledWith('about', { addonId: null })
     expect($$('.abt [role="tab"]').map((each) => each.textContent)).toEqual([
+      'Über',
       'Change-Log',
       '3rd-Party Libraries',
-      'Über',
     ])
+    expect($('.abt .ver')?.textContent).toBe('Version 9.8.7')
+    expect($('.abt .apan')?.textContent).toContain('Based on Linus-Suche')
+    $('#about-tab-changelog')?.click()
+    await settled()
     expect($('.abt .apan')?.textContent).toContain('Neu in Linus-Suche')
-    expect($('.abt [role="status"]')).toBeNull()
     $('#about-tab-libraries')?.click()
     await settled()
     expect($('.abt .libs')?.textContent).toContain('preact')
-    $('#about-tab-about')?.click()
-    await settled()
-    expect($('.abt .ver')?.textContent).toBe('Version 9.8.7')
-    expect($('.abt .apan')?.textContent).toContain('Based on Linus-Suche')
   })
 
   it('öffnet Links aus «Über» im Browser des Systems', async () => {
@@ -284,6 +284,8 @@ describe('Einstellungen im Such-Tab: der gemeinsame Dialog', () => {
     $('#settings-tab-calendar-about')?.click()
     await settled()
     expect(call).toHaveBeenCalledWith('about', { addonId: CALENDAR })
+    $('#about-tab-changelog')?.click()
+    await settled()
     expect($('.abt .apan')?.textContent).toContain('Neu in Linus-Kalender')
   })
 

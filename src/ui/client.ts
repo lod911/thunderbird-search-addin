@@ -17,6 +17,10 @@ interface Runtime {
 interface Messenger {
   runtime: Runtime
   windows: { openDefaultBrowser(url: string): Promise<void> }
+  tabs: {
+    getCurrent(): Promise<{ id?: number } | undefined>
+    remove(id: number): Promise<void>
+  }
 }
 
 const messenger = (globalThis as unknown as { messenger: Messenger }).messenger
@@ -28,6 +32,12 @@ export const openInBrowser = (url: string): void => {
   messenger.windows.openDefaultBrowser(url).catch((error: unknown) => {
     console.error('[Linus-Suche] Link', error)
   })
+}
+
+/** Schliesst den Tab, in dem diese Seite steht: der Tab «Einstellungen» nach «Schliessen» */
+export const closeOwnTab = async (): Promise<void> => {
+  const current = await messenger.tabs.getCurrent()
+  if (current?.id !== undefined) await messenger.tabs.remove(current.id)
 }
 
 export type Push = Extract<Reply, { push: string }>

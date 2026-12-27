@@ -107,6 +107,8 @@ export default defineConfig({
       input: {
         background: src('background/background.html'),
         search: src('search/search.html'),
+        // Der Tab, den der Schraubenschlüssel der Add-on-Verwaltung öffnet: nur die Einstellungen
+        settings: src('search/settings.html'),
         quick: src('quick/quick.html'),
       },
       output: {

@@ -8,11 +8,4 @@ const params = new URLSearchParams(location.search)
 // Als Tab geöffnet, stünde über der Suche eine Zeile mit der Adresse der Seite
 void tb.searchTools.hideAddressBar().catch(() => false)
 
-render(
-  <App
-    client={new Client()}
-    initialQuery={params.get('q') ?? ''}
-    withSettings={params.has('einstellungen')}
-  />,
-  document.body,
-)
+render(<App client={new Client()} initialQuery={params.get('q') ?? ''} />, document.body)

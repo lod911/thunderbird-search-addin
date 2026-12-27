@@ -319,6 +319,77 @@ function placeOf(win, extension) {
   }
 }
 
+/** Bleibt das Ende eines Downloads aus (abgebrochen, Verbindung weg), zählt er danach nicht mehr */
+const DOWNLOAD_LIMIT_MS = 120_000
+
+/** Merkt, in welchen Ordnern Thunderbird gerade von selbst Mails herunterlädt */
+class Downloads {
+  running = new Map()
+  isWatching = false
+  // Thunderbird ruft alle Funktionen dieser Schnittstelle auf; gebraucht werden nur drei
+  listener = {
+    QueryInterface: ChromeUtils.generateQI(['nsIAutoSyncMgrListener']),
+    onStateChanged() {},
+    onFolderAddedIntoQ() {},
+    onFolderRemovedFromQ() {},
+    onDownloadStarted: (folder) => {
+      this.running.set(folder.URI, { server: folder.server, at: Date.now() })
+    },
+    onDownloadCompleted: (folder) => this.running.delete(folder.URI),
+    onDownloadError: (folder) => this.running.delete(folder.URI),
+    onDiscoveryQProcessed() {},
+    onAutoSyncInitiated() {},
+  }
+
+  get manager() {
+    return Cc['@mozilla.org/imap/autosyncmgr;1'].getService(Ci.nsIAutoSyncManager)
+  }
+
+  watch() {
+    if (this.isWatching) return
+    this.manager.addListener(this.listener)
+    this.isWatching = true
+  }
+
+  unwatch() {
+    if (!this.isWatching) return
+    this.manager.removeListener(this.listener)
+    this.isWatching = false
+    this.running.clear()
+  }
+
+  busyAccounts() {
+    const servers = new Set()
+    for (const [uri, { server, at }] of this.running) {
+      if (Date.now() - at > DOWNLOAD_LIMIT_MS) this.running.delete(uri)
+      else servers.add(server.key)
+    }
+    return MailServices.accounts.accounts
+      .filter(({ incomingServer: server }) => {
+        if (!server) return false
+        return (
+          servers.has(server.key) ||
+          server.serverBusy ||
+          server.rootFolder.descendants.some((folder) => folder.gettingNewMessages)
+        )
+      })
+      .map((account) => account.key)
+  }
+}
+
+/** Zeit seit der letzten Eingabe; `null`, wo das System sie nicht nennt */
+function idleMs() {
+  try {
+    return Cc['@mozilla.org/widget/useridleservice;1'].getService(Ci.nsIUserIdleService).idleTime
+  } catch {
+    return null
+  }
+}
+
+/** Lokale Ordner und POP3 haben jede Mail ganz, IMAP nur die heruntergeladenen */
+const isOnDevice = ({ folder, messageKey }) =>
+  Boolean(folder) && (folder.server.type !== 'imap' || folder.hasMsgOffline(messageKey))
+
 // biome-ignore lint/correctness/noUnusedVariables: Thunderbird sucht die Klasse unter diesem Namen
 var searchTools = class extends ExtensionCommon.ExtensionAPI {
   findListeners = new Set()
@@ -327,6 +398,7 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
   isWatching = false
   isObservingCalendars = false
   chrome = readChrome()
+  downloads = new Downloads()
 
   fireQuick(win, source) {
     const details = { source, ...quickPlaceOf(win) }
@@ -556,6 +628,7 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
     if (this.isWatching) return
     this.isWatching = true
     applyHidden(this.chrome)
+    this.downloads.watch()
     // Beim Start von Thunderbird gibt es das Hauptfenster erst als leere Hülle: Der Wächter
     // meldet es, sobald es fertig geladen ist, und ebenso jedes spätere.
     ExtensionSupport.registerWindowListener(LISTENER_ID, {
@@ -575,6 +648,7 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
     if (!this.isWatching) return
     this.isWatching = false
     ExtensionSupport.unregisterWindowListener(LISTENER_ID)
+    this.downloads.unwatch()
     if (isAppShutdown) return
     this.observeCalendars(false)
     for (const parts of Object.values(HIDDEN_PARTS)) setHidden(parts, false)
@@ -647,6 +721,13 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
           if (!root?.querySelector('.contentTabToolbox')) return false
           root.setAttribute('tabtoolbar', 'false')
           return true
+        },
+        mailActivity: async () => ({ busy: this.downloads.busyAccounts(), idleMs: idleMs() }),
+        async localMessages(ids) {
+          return ids.filter((id) => {
+            const header = extension.messageManager.get(id)
+            return header ? isOnDevice(header) : false
+          })
         },
         // Ein Wechsel des Tabs lässt den Fokus in Thunderbirds Fenster, etwa in der Liste der
         // Mails. Erst mit dem Fokus auf der Seite landet, was der User tippt, im Suchfeld.

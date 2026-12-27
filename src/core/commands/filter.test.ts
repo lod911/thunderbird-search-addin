@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { OWN_COMMANDS } from './conversation'
-import { filterCommands } from './filter'
+import { filterCommands, groupCommands, hitKey, LOCAL_COMMANDS } from './filter'
 
 const groups = [
   { addonId: null, name: 'Linus-Suche', commands: OWN_COMMANDS },
@@ -17,7 +17,7 @@ const groups = [
 const titles = (typed: string) => filterCommands(groups, typed).map((each) => each.command.title)
 
 describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
-  it('zeigt ohne Eingabe alle Befehle in einer Liste, alphabetisch, je mit dem Namen des Add-ins', () => {
+  it('nennt ohne Eingabe alle Befehle alphabetisch, je mit dem Namen des Add-ins', () => {
     const all = filterCommands(groups, '')
     expect(all.map((each) => each.command.title)).toEqual([
       'Direkt Suche …',
@@ -45,5 +45,71 @@ describe('filterCommands: das Befehlsmenü über alle Linus-Add-ins', () => {
   it('jedes getippte Wort muss passen', () => {
     expect(titles('neu termin')).toEqual(['Neuer Termin'])
     expect(titles('neu xyz')).toEqual([])
+  })
+})
+
+describe('groupCommands: das Befehlsmenü ohne Suchwort', () => {
+  const local = {
+    addonId: LOCAL_COMMANDS,
+    name: 'Linus-Suche',
+    commands: [
+      { id: '0', title: 'Jetzt abgleichen' },
+      { id: '1', title: 'Abgleich im Einzelnen …' },
+    ],
+  }
+  const mail = {
+    addonId: 'mail-addin@lod911',
+    name: 'Linus-Editor',
+    commands: [{ id: 'new-mail', title: 'Neue Mail' }],
+  }
+  const shown = (recent: string[] = []) =>
+    groupCommands([...groups, local, mail], recent).map(({ title, hits }) => [
+      title,
+      hits.map((hit) => hit.command.title),
+    ])
+
+  it('zeigt erst Linus-Suche mit den Befehlen dieses Tabs, dann die anderen Add-ins nach dem Namen', () => {
+    expect(shown()).toEqual([
+      [
+        'Linus-Suche',
+        [
+          'Abgleich im Einzelnen …',
+          'Direkt Suche …',
+          'Einstellungen von Linus-Suche …',
+          'Jetzt abgleichen',
+          'Neuer Such-Tab',
+          'Suche …',
+        ],
+      ],
+      ['Linus-Editor', ['Neue Mail']],
+      ['Linus-Kalender', ['Linus-Aufgaben öffnen', 'Neuer Termin']],
+    ])
+  })
+
+  it('stellt die zuletzt verwendeten aller Add-ins zuoberst, den jüngsten zuerst, jeden nur einmal', () => {
+    const groupsShown = shown([
+      'calendar-addin@lod911:new-event',
+      'hier:Jetzt abgleichen',
+      ':search',
+      'weg:weg',
+    ])
+
+    expect(groupsShown[0]).toEqual([
+      'Zuletzt verwendet',
+      ['Neuer Termin', 'Jetzt abgleichen', 'Suche …'],
+    ])
+    expect(groupsShown[1]?.[1]).not.toContain('Suche …')
+    expect(groupsShown.at(-1)).toEqual(['Linus-Kalender', ['Linus-Aufgaben öffnen']])
+  })
+
+  it('merkt sich einen Befehl dieses Tabs unter seinem Titel, die anderen unter ihrer Kennung', () => {
+    const keys = groupCommands([...groups, local], [])
+      .flatMap(({ hits }) => hits)
+      .map(hitKey)
+
+    expect(keys).toContain('hier:Jetzt abgleichen')
+    expect(keys).toContain(':search')
+    expect(keys).toContain('calendar-addin@lod911:new-event')
+    expect(new Set(keys).size).toBe(keys.length)
   })
 })
