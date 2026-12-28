@@ -17,7 +17,8 @@
     "format": "biome check --write .",
     "set-version": "node scripts/set-version.ts",
     "sync-common": "node scripts/sync-common.ts",
-    "pack-xpi": "npm run build && node scripts/pack-xpi.ts"
+    "pack-xpi": "npm run build && node scripts/pack-xpi.ts",
+    "release": "node scripts/release.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
