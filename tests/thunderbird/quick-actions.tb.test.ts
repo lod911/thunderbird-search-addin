@@ -78,4 +78,27 @@ describe.skipIf(!hasLinusMail)('Quick Actions von Linus-Mail in Linus-Suche', ()
     await client.click('.cmdlist .it.qa')
     expect(await client.count('.cmdlist .it.qa')).toBe(1)
   })
+
+  it('beim Tippen im Befehlsmenü ist die oberste ausführbare Zeile gewählt, und Enter führt sie aus', async () => {
+    const chosen = () => client.texts('.cmdlist .it.on .t')
+    // Nur die gesperrte passt: Nichts ist gewählt, das Menü bleibt offen
+    await client.fill('.cmdfield input', 'weg damit')
+    await client.waitFor('ein Treffer', async () => (await client.count('.cmdlist .it')) === 1)
+    expect(await chosen()).toEqual([])
+    await client.focusPage('.cmdfield input')
+    await client.keys([KEY.enter])
+    expect(await client.count('.cmdlist .it.qa')).toBe(1)
+
+    await client.fill('.cmdfield input', '')
+    await client.waitForText('.cmdlist .grp', 'Linus-Suche')
+    expect(await chosen()).toEqual([])
+    await client.keys([KEY.enter])
+    expect(await client.count('.cmdlist')).toBe(1)
+
+    // Getippt mit echten Tasten, Enter unmittelbar nach dem letzten Buchstaben
+    await client.keys([...'abgleich im einzelnen', KEY.enter])
+
+    await client.waitForText('.dialog h3', 'Protokoll')
+    expect(await client.count('.cmdlist')).toBe(0)
+  })
 })

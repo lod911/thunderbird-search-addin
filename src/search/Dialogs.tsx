@@ -16,7 +16,7 @@ import { loadRecentCommands, rememberCommand } from '../core/commands/recent'
 import { WAIT_TEXT } from '../core/pace'
 import type { LogEntry } from '../core/sync-log'
 import { FolderIcon } from '../linus-common/FolderIcon'
-import { useMenuChoice } from '../linus-common/menu-choice'
+import { isKeyForText, useMenuChoice } from '../linus-common/menu-choice'
 import type { QuickActionMenu } from '../linus-common/quick-action-commands'
 import type { AccountStatus, CommandGroup, Settings, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
@@ -325,8 +325,9 @@ export function CommandMenu({ client, local, onMessage, onClose }: CommandsProps
   const shown = typed.trim() ? null : groupCommands(sources, recent)
   const hits = shown ? shown.flatMap((group) => group.hits) : filterCommands(sources, typed)
   const places = new Map(hits.map((hit, i) => [hit, i]))
-  // Keine Vorauswahl: `at` ist -1, bis der User eine Zeile gewählt hat
-  const { index: at, step, reset, hold, rowEvents } = useMenuChoice(hits, { keyOf, isBlocked })
+  // `at` ist -1, solange keine Zeile gewählt ist
+  const choice = useMenuChoice(hits, { keyOf, isBlocked, query: typed })
+  const { index: at, step, reset, hold, rowEvents } = choice
 
   useEffect(() => {
     input.current?.focus()
@@ -341,11 +342,10 @@ export function CommandMenu({ client, local, onMessage, onClose }: CommandsProps
     })
   }, [client])
 
-  // Ohne gewählte Zeile steht die Liste nach dem Tippen wieder am Anfang, beim besten Treffer
+  // Nach dem Tippen steht die Liste wieder am Anfang, beim besten Treffer
+  useEffect(() => list.current?.scrollTo({ top: 0 }), [typed])
   useEffect(() => {
-    const line = list.current?.querySelector('.on')
-    if (line) line.scrollIntoView({ block: 'nearest' })
-    else list.current?.scrollTo({ top: 0 })
+    list.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }, [at, typed])
 
   const runQuickAction = async (id: string) => {
@@ -387,6 +387,7 @@ export function CommandMenu({ client, local, onMessage, onClose }: CommandsProps
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (isKeyForText(event)) return
     if (event.key === 'ArrowDown') step(1)
     else if (event.key === 'ArrowUp') step(-1)
     // Ohne gewählte Zeile tut Enter nichts

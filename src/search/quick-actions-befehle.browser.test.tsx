@@ -125,8 +125,8 @@ async function showBefore() {
         answer = resolve
       }),
   })
-  const arrive = async () => {
-    answer(MENU)
+  const arrive = async (next = MENU) => {
+    answer(next)
     await settled()
   }
   return { ...menu, arrive }
@@ -191,6 +191,7 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
 
     blocked.click()
     await menu.type('belege')
+    expect(menu.titles()).toEqual(['Quick Action: Belege'])
     expect(menu.chosen()).toBeUndefined()
     await menu.key('ArrowDown')
     expect(menu.chosen()).toBe('Quick Action: Belege')
@@ -209,8 +210,8 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
       'Quick Action: Rechnungen',
       'Quick Action: Belege',
     ])
-    expect(menu.chosen()).toBeUndefined()
-    await menu.key('ArrowUp')
+    expect(menu.chosen()).toBe('Quick Action: Offerten')
+    await menu.key('ArrowDown')
     expect(menu.chosen()).toBe('Quick Action: Rechnungen')
     await menu.key('ArrowUp')
     expect(menu.chosen()).toBe('Quick Action: Offerten')
@@ -276,6 +277,36 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
     expect(menu.chosen()).toBe('Suche …')
     await menu.key('Enter')
     expect(menu.runs).toEqual([])
+  })
+
+  it('kommen sie erst nach dem Tippen, bleibt der eben noch oberste Treffer gewählt', async () => {
+    const menu = await showBefore()
+    await menu.type('uch')
+    expect(menu.chosen()).toBe('Suche …')
+
+    await menu.arrive({
+      ...MENU,
+      actions: [{ id: 'd', name: 'Buchhaltung', color: '#1a7f37', detail: 'Büro' }],
+    })
+
+    expect(menu.titles()).toEqual(['Quick Action: Buchhaltung', 'Suche …'])
+    expect(menu.chosen()).toBe('Suche …')
+    await menu.key('Enter')
+    expect(menu.runs).toEqual([])
+    expect(menu.host.querySelector('.cmdlist')).toBeNull()
+  })
+
+  it('kommen sie erst nach dem Tippen und gab es bis dahin keinen Treffer, ist die oberste gewählt', async () => {
+    const menu = await showBefore()
+    await menu.type('offerten')
+    expect(menu.titles()).toEqual([])
+    await menu.key('Enter')
+
+    await menu.arrive()
+
+    expect(menu.chosen()).toBe('Quick Action: Offerten')
+    await menu.key('Enter')
+    expect(menu.runs).toEqual([{ id: 'b', windowId: 7, selection: 'abc123' }])
   })
 
   it('schieben sie sich unter die Maus, gilt ein Klick erst einen Augenblick später', async () => {

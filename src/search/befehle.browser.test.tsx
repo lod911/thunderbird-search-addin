@@ -83,8 +83,8 @@ async function show() {
     )
   const active = () => host.querySelector('.cmdlist .it.on .t')?.textContent
   const input = () => host.querySelector('input') as HTMLInputElement
-  const key = async (name: string) => {
-    input().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
+  const key = async (name: string, isComposing = false) => {
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: name, isComposing, bubbles: true }))
     await settled()
   }
   const type = async (text: string) => {
@@ -132,10 +132,13 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     const menu = await show()
     expect(menu.lines().slice(0, 2)).toEqual(['[Zuletzt verwendet]', 'Neuer Termin'])
     await menu.key('Enter')
-    await menu.type('neu')
-    expect(menu.active()).toBeUndefined()
-    await menu.key('Enter')
-    await menu.type('')
+    for (const blank of ['', '  ']) {
+      await menu.type('neu')
+      await menu.type(blank)
+      expect(menu.active()).toBeUndefined()
+      await menu.key('Enter')
+    }
+    await menu.type('zzz')
     await menu.key('Enter')
 
     expect(menu.ran).toEqual([])
@@ -143,19 +146,61 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     expect(menu.host.querySelector('.cmdlist')).not.toBeNull()
   })
 
-  it('wählt mit dem Pfeil nach oben zuerst die letzte Zeile; nach dem Tippen ist nichts gewählt', async () => {
+  it('wählt mit dem Pfeil nach oben zuerst die letzte Zeile, nach dem Tippen die oberste, nach dem Leeren keine', async () => {
     const menu = await show()
 
     await menu.key('ArrowUp')
     expect(menu.active()).toBe('Neuer Termin')
 
     await menu.type('such')
-    expect(menu.active()).toBeUndefined()
+    expect(menu.lines().length).toBeGreaterThan(1)
+    expect(menu.active()).toBe(menu.lines()[0])
     await menu.key('ArrowDown')
+    expect(menu.active()).toBe(menu.lines()[1])
+    await menu.type('suche')
     expect(menu.active()).toBe(menu.lines()[0])
 
     await menu.type('')
     expect(menu.active()).toBeUndefined()
+  })
+
+  it('führt nach dem Tippen mit Enter die oberste Zeile aus', async () => {
+    const menu = await show()
+    await menu.type('termin')
+    expect(menu.active()).toBe('Neuer Termin')
+
+    await menu.key('Enter')
+
+    expect(menu.ran).toEqual([{ addonId: CALENDAR, id: 'new-event' }])
+    expect(menu.host.querySelector('.cmdlist')).toBeNull()
+  })
+
+  it('führt mit Enter unmittelbar nach dem letzten Buchstaben aus, was dazu zuoberst steht', async () => {
+    const menu = await show()
+    await menu.type('abgleichen')
+    expect(menu.active()).toBe('Jetzt abgleichen')
+
+    // Vor dem nächsten Bild: Zwischen zwei Eingaben des Users liegt nur das Ende der ersten
+    const typed = menu.type('termin')
+    await Promise.resolve()
+    await menu.key('Enter')
+    await typed
+
+    expect(menu.local).toEqual([])
+    expect(menu.ran).toEqual([{ addonId: CALENDAR, id: 'new-event' }])
+  })
+
+  it('lässt Enter und Pfeiltasten der Eingabe, solange ein Zeichen entsteht', async () => {
+    const menu = await show()
+    await menu.type('neu')
+    const first = menu.active()
+
+    await menu.key('ArrowDown', true)
+    await menu.key('Enter', true)
+
+    expect(menu.active()).toBe(first)
+    expect(menu.ran).toEqual([])
+    expect(menu.host.querySelector('.cmdlist')).not.toBeNull()
   })
 
   it('tut mit Enter auch dann nichts, wenn die Maus über einer Zeile steht', async () => {
