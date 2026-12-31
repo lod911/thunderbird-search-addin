@@ -2,16 +2,22 @@
 // «Einstellungen» steht in `Settings.tsx`.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { OWN_COMMANDS } from '../core/commands/conversation'
 import {
   type CommandHit,
   filterCommands,
   groupCommands,
   hitKey,
+  isBlocked,
   LOCAL_COMMANDS,
+  quickActionSource,
 } from '../core/commands/filter'
 import { loadRecentCommands, rememberCommand } from '../core/commands/recent'
 import { WAIT_TEXT } from '../core/pace'
 import type { LogEntry } from '../core/sync-log'
+import { FolderIcon } from '../linus-common/FolderIcon'
+import { useMenuChoice } from '../linus-common/menu-choice'
+import type { QuickActionMenu } from '../linus-common/quick-action-commands'
 import type { AccountStatus, CommandGroup, Settings, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import { formatCount, formatTime, Icon, Kbd } from '../ui/parts'
@@ -286,21 +292,22 @@ interface CommandsProps {
   client: Client
   /** Befehle, die nur in diesem Tab gelten */
   local: readonly LocalCommand[]
+  /** Warum eine Quick Action nichts getan hat */
+  onMessage: (text: string) => void
   onClose: () => void
 }
 
+const keyOf = (hit: CommandHit): string => `${hit.addonId}:${hit.command.id}`
+const OWN_GROUPS: CommandGroup[] = [{ addonId: null, name: 'Linus-Suche', commands: OWN_COMMANDS }]
+
 /** Strg+Umschalt+P: die Befehle dieses Tabs und aller Linus-Add-ins, mit Tippen zu finden */
-export function CommandMenu({ client, local, onClose }: CommandsProps) {
-  const [groups, setGroups] = useState<CommandGroup[]>([])
+export function CommandMenu({ client, local, onMessage, onClose }: CommandsProps) {
+  // Die eigenen stehen sofort da; nach kommen nur die der anderen Add-ins
+  const [groups, setGroups] = useState<CommandGroup[]>(OWN_GROUPS)
+  const [quickActions, setQuickActions] = useState<QuickActionMenu | null>(null)
   const [typed, setTyped] = useState('')
-  const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    input.current?.focus()
-    void client.call('allCommands', null).then(setGroups)
-  }, [client])
 
   const [recent] = useState(() => loadRecentCommands(localStorage))
   const [own, ...others] = groups
@@ -312,49 +319,77 @@ export function CommandMenu({ client, local, onClose }: CommandsProps) {
       commands: local.map((each, i) => ({ ...each, id: String(i) })),
     },
     ...others,
+    quickActionSource(quickActions?.actions ?? []),
   ]
   // Ohne Eingabe in Gruppen, mit Eingabe der beste Treffer zuerst
   const shown = typed.trim() ? null : groupCommands(sources, recent)
   const hits = shown ? shown.flatMap((group) => group.hits) : filterCommands(sources, typed)
   const places = new Map(hits.map((hit, i) => [hit, i]))
-  const at = Math.min(active, hits.length - 1)
+  // Keine Vorauswahl (Q18): `at` ist -1, bis der User eine Zeile gewählt hat
+  const { index: at, step, reset, hold, rowEvents } = useMenuChoice(hits, { keyOf, isBlocked })
 
   useEffect(() => {
-    list.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
-  }, [at])
+    input.current?.focus()
+    // Je für sich: Das Menü wartet nicht auf das langsamere
+    void client.call('allCommands', null).then((next) => {
+      hold()
+      setGroups(next)
+    })
+    void client.call('quickActionCommands', null).then((next) => {
+      hold()
+      setQuickActions(next)
+    })
+  }, [client])
 
+  // Ohne gewählte Zeile steht die Liste nach dem Tippen wieder am Anfang, beim besten Treffer
+  useEffect(() => {
+    const line = list.current?.querySelector('.on')
+    if (line) line.scrollIntoView({ block: 'nearest' })
+    else list.current?.scrollTo({ top: 0 })
+  }, [at, typed])
+
+  const runQuickAction = async (id: string) => {
+    if (!quickActions || quickActions.windowId === null) return
+    const { windowId, selection } = quickActions
+    const answer = await client.call('runQuickAction', { id, windowId, selection })
+    if (!answer.ok) onMessage(answer.message)
+  }
   const run = (hit: CommandHit | undefined) => {
-    if (!hit) return
+    if (!hit || isBlocked(hit)) return
     onClose()
     rememberCommand(localStorage, hitKey(hit))
-    if (hit.addonId === LOCAL_COMMANDS) local[Number(hit.command.id)]?.run()
+    if (hit.command.quickAction) void runQuickAction(hit.command.quickAction.id)
+    else if (hit.addonId === LOCAL_COMMANDS) local[Number(hit.command.id)]?.run()
     else void client.call('runCommand', { addonId: hit.addonId, id: hit.command.id })
   }
   const line = (hit: CommandHit) => {
     const i = places.get(hit) ?? 0
+    const { quickAction } = hit.command
     return (
       <div
-        class={`it${i === at ? ' on' : ''}`}
-        key={`${hit.addonId}:${hit.command.id}`}
+        class={`it${quickAction ? ' qa' : ''}${i === at ? ' on' : ''}`}
+        key={keyOf(hit)}
         role="option"
         tabIndex={-1}
         aria-selected={i === at}
-        onMouseMove={() => setActive(i)}
-        onClick={() => run(hit)}
-        onKeyDown={() => {}}
+        aria-disabled={quickAction?.blocked}
+        title={quickAction?.hint}
+        {...rowEvents(() => run(hit))}
       >
+        {quickAction ? <FolderIcon color={quickAction.color} /> : null}
         <span class="t">{hit.command.title}</span>
         {hit.command.hint ? <span class="dim cut">{hit.command.hint}</span> : null}
         <span class="grow" />
         {hit.command.keys ? <Kbd>{hit.command.keys}</Kbd> : null}
-        <span class="from dim">{hit.addon}</span>
+        <span class="from dim">{quickAction?.detail ?? hit.addon}</span>
       </div>
     )
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowDown') setActive(Math.min(hits.length - 1, at + 1))
-    else if (event.key === 'ArrowUp') setActive(Math.max(0, at - 1))
+    if (event.key === 'ArrowDown') step(1)
+    else if (event.key === 'ArrowUp') step(-1)
+    // Ohne gewählte Zeile tut Enter nichts
     else if (event.key === 'Enter') run(hits[at])
     else return
     event.preventDefault()
@@ -387,7 +422,7 @@ export function CommandMenu({ client, local, onClose }: CommandsProps) {
             aria-label="Befehl suchen"
             onInput={(event) => {
               setTyped(event.currentTarget.value)
-              setActive(0)
+              reset()
             }}
           />
         </div>

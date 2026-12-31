@@ -10,6 +10,10 @@ import {
   type SiblingSettings,
 } from '../core/settings/conversation'
 import { type LinusAbout, parseSiblingAbout } from '../linus-common/about'
+import {
+  type QuickActionCommandsAccess,
+  quickActionCommandsOver,
+} from '../linus-common/quick-action-commands'
 import type { QuickActionsAccess } from '../linus-common/quick-actions'
 import { quickActionsOver } from '../linus-common/quick-actions-conversation'
 import type { AskAddon } from './actions'
@@ -49,6 +53,10 @@ export async function loadSiblingAbout(ask: AskAddon, addonId: string): Promise<
 /** Die Quick Actions gehören Linus-Mail; es speichert sie und prüft jede Änderung */
 export const siblingQuickActions = (ask: AskAddon): QuickActionsAccess =>
   quickActionsOver((request) => quietly(ask, LINUS_MAIL_ID, request))
+
+/** Im Befehlsmenü; verschoben wird in Linus-Mail, nachdem es Fenster und Markierung geprüft hat */
+export const siblingQuickActionCommands = (ask: AskAddon): QuickActionCommandsAccess =>
+  quickActionCommandsOver((request) => ask(LINUS_MAIL_ID, request))
 
 export async function loadSiblingCommands(ask: AskAddon): Promise<SiblingCommands[]> {
   const answers = await Promise.all(

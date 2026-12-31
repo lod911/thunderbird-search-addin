@@ -1126,6 +1126,10 @@ ol.log .what {
   padding: 5px 14px;
   cursor: default;
 }
+/* Die Maus hebt nur hervor; gewählt wird mit den Pfeiltasten (Q18) */
+.cmdlist .it:hover {
+  background: var(--hover);
+}
 .cmdlist .it.on {
   background: var(--sel);
 }
@@ -1136,6 +1140,31 @@ ol.log .what {
 .cmdlist .from {
   white-space: nowrap;
   font-size: 12px;
+}
+/* Quick Actions von Linus-Mail: Ordnersymbol in ihrer Farbe, rechts das Konto oder der Grund */
+.cmdlist .it.qa {
+  align-items: center;
+}
+.cmdlist .it.qa .qicon {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  /* Eine dunkle Farbe wäre auf dunklem Grund kaum zu sehen: Dort gilt eine Mindesthelligkeit */
+  color: light-dark(var(--qicon-color), oklch(from var(--qicon-color) max(l, 0.7) c h));
+}
+.cmdlist .it.qa .from {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.cmdlist .it.qa .t {
+  flex: none;
+}
+.cmdlist .it[aria-disabled="true"] .t {
+  color: var(--dim);
+}
+.cmdlist .it[aria-disabled="true"] .qicon {
+  opacity: 0.4;
 }
 .cmdlist p {
   padding: 8px 14px;

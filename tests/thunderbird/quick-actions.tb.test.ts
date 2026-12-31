@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { SearchClient } from './search-client'
+import { KEY, SearchClient } from './search-client'
 import { type RunningThunderbird, startThunderbird } from './thunderbird'
 
 const MAIL_DIST = process.env.LINUS_MAIL_DIST ?? ''
@@ -58,5 +58,24 @@ describe.skipIf(!hasLinusMail)('Quick Actions von Linus-Mail in Linus-Suche', ()
     await client.click(`${account} [data-remove]`)
     await expect.poll(offered, POLL).toEqual([])
     await client.waitForText('.qas .qflash', '«Weg damit» gelöscht')
+  })
+
+  it('stehen im Befehlsmenü des Such-Tabs grau: Dort ist keine Mail markiert', async () => {
+    await client.click('.qas [data-act="undo"]')
+    await expect.poll(async () => (await offered()).length, POLL).toBe(1)
+    await client.waitFor('Knopf «Linus-Suche»', () => client.clickToolbarButton('search'))
+    await client.waitForSearchTab()
+    await client.focusPage('input.q')
+    await client.keys(['p'], [KEY.control, KEY.shift])
+
+    await client.waitForText('.cmdlist .it.qa .t', 'Quick Action: Weg damit')
+    expect(await client.texts('.cmdlist .it.qa .from')).toEqual(['Keine Mail markiert'])
+    expect(await client.count('.cmdlist .it.qa[aria-disabled="true"]')).toBe(1)
+    await client.fill('.cmdfield input', 'e')
+    await client.screenshot('82-quick-actions-befehle.png')
+
+    // Gesperrt: Ein Klick tut nichts, das Menü bleibt offen
+    await client.click('.cmdlist .it.qa')
+    expect(await client.count('.cmdlist .it.qa')).toBe(1)
   })
 })

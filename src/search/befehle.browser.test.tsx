@@ -1,5 +1,6 @@
 import { render } from 'preact'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { hoverOver, mouseAway } from '../../tests/support/pointer'
 import type { CommandGroup } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import '../ui/base.css'
@@ -55,6 +56,7 @@ async function show() {
   const client = {
     call: async (name: string, input: unknown) => {
       if (name === 'allCommands') return GROUPS
+      if (name === 'quickActionCommands') return null
       ran.push(input)
       return true
     },
@@ -64,14 +66,14 @@ async function show() {
     <Dialogs.CommandMenu
       client={client}
       local={[{ title: 'Jetzt abgleichen', keywords: [], run: () => void local.push('sync') }]}
+      onMessage={() => {}}
       onClose={() => render(null, host)}
     />,
     host,
   )
   // Die Befehle der Add-ins kommen nach, sobald der Hintergrund geantwortet hat
-  for (let tries = 0; tries < 50 && host.querySelectorAll('.cmdlist .it').length < 4; tries += 1) {
-    await settled()
-  }
+  const hasOthers = () => host.querySelector('.cmdlist')?.textContent?.includes('Neuer Termin')
+  for (let tries = 0; tries < 50 && !hasOthers(); tries += 1) await settled()
   /** Die Zeilen des Menüs in ihrer Reihenfolge: Überschriften in eckigen Klammern */
   const lines = () =>
     [...host.querySelectorAll('.cmdlist > *')].map((line) =>
@@ -90,16 +92,22 @@ async function show() {
     input().dispatchEvent(new InputEvent('input', { bubbles: true }))
     await settled()
   }
-  const run = async (title: string) => {
-    const line = [...host.querySelectorAll<HTMLElement>('.cmdlist .it')].find(
+  const row = (title: string) => {
+    const found = [...host.querySelectorAll<HTMLElement>('.cmdlist .it')].find(
       (each) => each.querySelector('.t')?.textContent === title,
     )
-    if (!line) throw new Error(`Kein Befehl «${title}»`)
-    line.click()
+    if (!found) throw new Error(`Kein Befehl «${title}»`)
+    return found
+  }
+  const run = async (title: string) => {
+    row(title).click()
     await settled()
   }
-  return { host, ran, local, lines, active, key, type, run }
+  return { host, ran, local, lines, active, row, key, type, run }
 }
+
+/** Bis die kurze Sperre vorbei ist, die auf nachkommende Zeilen folgt */
+const afterArrival = () => new Promise((resolve) => setTimeout(resolve, 600))
 
 describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
   it('zeigt erst Linus-Suche mit den Befehlen des Tabs, dann die anderen Add-ins, je alphabetisch', async () => {
@@ -113,7 +121,76 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
       '[Linus-Kalender]',
       'Neuer Termin',
     ])
+    // Keine Vorauswahl (Q18)
+    expect(menu.active()).toBeUndefined()
+  })
+
+  it('tut mit Enter nichts, solange keine Zeile gewählt ist (Q18)', async () => {
+    const first = await show()
+    await first.run('Neuer Termin')
+
+    const menu = await show()
+    expect(menu.lines().slice(0, 2)).toEqual(['[Zuletzt verwendet]', 'Neuer Termin'])
+    await menu.key('Enter')
+    await menu.type('neu')
+    expect(menu.active()).toBeUndefined()
+    await menu.key('Enter')
+    await menu.type('')
+    await menu.key('Enter')
+
+    expect(menu.ran).toEqual([])
+    expect(menu.active()).toBeUndefined()
+    expect(menu.host.querySelector('.cmdlist')).not.toBeNull()
+  })
+
+  it('wählt mit dem Pfeil nach oben zuerst die letzte Zeile; nach dem Tippen ist nichts gewählt (Q18)', async () => {
+    const menu = await show()
+
+    await menu.key('ArrowUp')
+    expect(menu.active()).toBe('Neuer Termin')
+
+    await menu.type('such')
+    expect(menu.active()).toBeUndefined()
+    await menu.key('ArrowDown')
+    expect(menu.active()).toBe(menu.lines()[0])
+
+    await menu.type('')
+    expect(menu.active()).toBeUndefined()
+  })
+
+  it('tut mit Enter auch dann nichts, wenn die Maus über einer Zeile steht (Q18)', async () => {
+    const menu = await show()
+    await afterArrival()
+
+    await hoverOver(menu.row('Neuer Termin'))
+    await settled()
+
+    expect(menu.active()).toBeUndefined()
+    await menu.key('Enter')
+    expect(menu.ran).toEqual([])
+    expect(menu.host.querySelector('.cmdlist')).not.toBeNull()
+    await mouseAway()
+  })
+
+  it('behält die mit den Pfeiltasten gewählte Zeile, wenn die Maus sich bewegt (Q18)', async () => {
+    const menu = await show()
+    await afterArrival()
+    await menu.key('ArrowDown')
     expect(menu.active()).toBe('Jetzt abgleichen')
+
+    await hoverOver(menu.row('Neuer Termin'))
+    await settled()
+
+    expect(menu.active()).toBe('Jetzt abgleichen')
+    // Die Zeile unter der Maus ist hervorgehoben, aber schwächer als die gewählte
+    const backgrounds = ['Jetzt abgleichen', 'Neuer Termin', 'Suche …'].map(
+      (title) => getComputedStyle(menu.row(title)).backgroundColor,
+    )
+    expect(new Set(backgrounds).size).toBe(3)
+    await menu.key('Enter')
+    expect(menu.local).toEqual(['sync'])
+    expect(menu.ran).toEqual([])
+    await mouseAway()
   })
 
   it('merkt sich, was ausgeführt wurde, und zeigt es beim nächsten Öffnen zuoberst', async () => {
@@ -142,6 +219,8 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     await first.run('Suche …')
 
     const menu = await show()
+    expect(menu.active()).toBeUndefined()
+    await menu.key('ArrowDown')
     expect(menu.active()).toBe('Suche …')
     await menu.key('ArrowDown')
     expect(menu.active()).toBe('Jetzt abgleichen')

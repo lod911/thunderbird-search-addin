@@ -1,6 +1,54 @@
 import { describe, expect, it } from 'vitest'
 import { OWN_COMMANDS } from './conversation'
-import { filterCommands, groupCommands, hitKey, LOCAL_COMMANDS } from './filter'
+import { filterCommands, groupCommands, hitKey, LOCAL_COMMANDS, quickActionSource } from './filter'
+
+describe('Quick Actions im Befehlsmenü', () => {
+  const mail = {
+    addonId: 'mail-addin@lod911',
+    name: 'Linus-Editor',
+    commands: [{ id: 'new-mail', title: 'Neue Mail im Linus-Editor' }],
+  }
+  const source = quickActionSource([
+    { id: 'r', name: 'Rechnungen', color: '#1a7f37', detail: 'Büro', keywords: ['verschieben'] },
+    { id: 'o', name: 'Offerten', color: '#6f42c1', detail: 'Keine Mail markiert', blocked: true },
+    { id: 'z', name: 'Zahlungen', color: '#cf222e', detail: 'Büro', keywords: ['verschieben'] },
+  ])
+
+  it('stehen bei den Befehlen von Linus-Mail, alphabetisch', () => {
+    const shown = groupCommands([mail, source], []).map(({ title, hits }) => [
+      title,
+      hits.map((hit) => hit.command.title),
+    ])
+    expect(shown).toEqual([
+      [
+        'Linus-Editor',
+        [
+          'Neue Mail im Linus-Editor',
+          'Quick Action: Offerten',
+          'Quick Action: Rechnungen',
+          'Quick Action: Zahlungen',
+        ],
+      ],
+    ])
+  })
+
+  it('gelten als zuletzt verwendet, unter einer eigenen Kennung', () => {
+    const [first] = groupCommands([mail, source], ['mail-addin@lod911:quick-action-z'])
+    expect(first?.hits.map((hit) => hit.command.title)).toEqual(['Quick Action: Zahlungen'])
+  })
+
+  it('stehen beim Suchen gesperrt zuletzt, auch wenn sie besser passen', () => {
+    const titles = (typed: string) =>
+      filterCommands([mail, source], typed).map((hit) => hit.command.title)
+    expect(titles('linus-editor').at(-1)).toBe('Quick Action: Offerten')
+    expect(titles('quick action')).toEqual([
+      'Quick Action: Rechnungen',
+      'Quick Action: Zahlungen',
+      'Quick Action: Offerten',
+    ])
+    expect(titles('verschieben')).toEqual(['Quick Action: Rechnungen', 'Quick Action: Zahlungen'])
+  })
+})
 
 const groups = [
   { addonId: null, name: 'Linus-Suche', commands: OWN_COMMANDS },

@@ -33,6 +33,7 @@ import {
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
+  siblingQuickActionCommands,
   siblingQuickActions,
 } from './siblings'
 import { Store } from './store'
@@ -74,9 +75,9 @@ tb.commands.onChanged?.addListener(() => safely('Tastenkürzel', applyChrome))
 const askAddon: AskAddon = (addonId, message) =>
   withTimeout(tb.runtime.sendMessage(addonId, message), ASK_MS)
 // Ohne `ASK_MS`: Für die Quick Actions gilt die längere Frist des Gesprächs selbst
-const quickActions = siblingQuickActions((addonId, message) =>
-  tb.runtime.sendMessage(addonId, message),
-)
+const askAddonPatiently: AskAddon = (addonId, message) => tb.runtime.sendMessage(addonId, message)
+const quickActions = siblingQuickActions(askAddonPatiently)
+const quickActionCommands = siblingQuickActionCommands(askAddonPatiently)
 
 const store = await Store.open()
 const indexer = new Indexer(tb, store, settings)
@@ -378,6 +379,9 @@ const handlers: Handlers = {
     if (run) safely('Befehl', run)
     return run !== null
   },
+  quickActionCommands: (_, client) =>
+    quickActionCommands.load(client.port.sender?.tab?.windowId ?? null),
+  runQuickAction: (run) => quickActionCommands.run(run),
   accounts: () => indexer.accountList(),
   control: (input) => {
     if (input.what === 'retry') safely('Erneut lesen', () => indexer.retryFailed())

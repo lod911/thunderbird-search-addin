@@ -818,7 +818,12 @@ export function App({ client, initialQuery }: Props) {
         />
       ) : null}
       {isCommands ? (
-        <CommandMenu client={client} local={localCommands} onClose={() => setIsCommands(false)} />
+        <CommandMenu
+          client={client}
+          local={localCommands}
+          onMessage={(message) => say({ message })}
+          onClose={() => setIsCommands(false)}
+        />
       ) : null}
       {isColumns ? (
         <ColumnsDialog prefs={prefs} onPrefs={setPrefs} onClose={() => setIsColumns(false)} />

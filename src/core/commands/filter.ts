@@ -1,11 +1,14 @@
 // Das Befehlsmenü (Strg+Umschalt+P) zeigt die Befehle aller Linus-Add-ins: ohne Eingabe in
 // Gruppen, mit Eingabe gesucht über den Titel, die Stichwörter und den Namen des Add-ins.
+import { addonOf, LINUS_MAIL_ID } from '../../linus-common/addons'
 import {
+  blockedLast,
   byTitle,
   MENU_RECENT_TITLE,
   type MenuGroupKind,
   menuGroups,
 } from '../../linus-common/commands'
+import { type QuickActionCommand, quickActionTitle } from '../../linus-common/quick-action-commands'
 import { fold, RANK, rank } from '../fuzzy'
 import type { LinusCommand } from './conversation'
 
@@ -16,15 +19,35 @@ export interface CommandSource {
   /** `null`: das eigene Add-in; `LOCAL_COMMANDS`: dessen Befehle nur für diesen Tab */
   addonId: string | null
   name: string
-  commands: readonly LinusCommand[]
+  commands: readonly MenuCommand[]
 }
+
+export interface MenuCommand extends LinusCommand {
+  /** Eine Quick Action von Linus-Mail; sie bringt Farbe, Konto und Sperrgrund mit */
+  quickAction?: QuickActionCommand
+}
+
+/** Die Quick Actions stehen in der Gruppe von Linus-Mail, neben dessen übrigen Befehlen */
+export const quickActionSource = (actions: readonly QuickActionCommand[]): CommandSource => ({
+  addonId: LINUS_MAIL_ID,
+  name: addonOf(LINUS_MAIL_ID)?.name ?? '',
+  commands: actions.map((quickAction) => ({
+    id: `quick-action-${quickAction.id}`,
+    title: quickActionTitle(quickAction),
+    ...(quickAction.keywords && { keywords: quickAction.keywords }),
+    quickAction,
+  })),
+})
 
 export interface CommandHit {
   addonId: string | null
   /** Name des Add-ins, dem der Befehl gehört */
   addon: string
-  command: LinusCommand
+  command: MenuCommand
 }
+
+/** Lässt sich nicht ausführen */
+export const isBlocked = ({ command }: CommandHit): boolean => command.quickAction?.blocked === true
 
 /** Der Titel zählt doppelt; ungefähre Treffer gelten nur dort */
 function scoreOf(hit: CommandHit, word: string): number {
@@ -78,12 +101,15 @@ export function groupCommands(
   }))
 }
 
-/** Alle Befehle, die zum Getippten passen, der beste zuerst; gleich gute alphabetisch. */
+/**
+ * Alle Befehle, die zum Getippten passen, der beste zuerst; gleich gute alphabetisch, gesperrte
+ * zuletzt.
+ */
 export function filterCommands(groups: readonly CommandSource[], typed: string): CommandHit[] {
   const all = byTitle(hitsOf(groups), (hit) => hit.command.title)
   const words = fold(typed).split(/\s+/).filter(Boolean)
   if (!words.length) return all
-  return all
+  const hits = all
     .map((hit, order) => {
       const scores = words.map((word) => scoreOf(hit, word))
       return { hit, order, score: scores.includes(0) ? 0 : scores.reduce((a, b) => a + b, 0) }
@@ -91,4 +117,5 @@ export function filterCommands(groups: readonly CommandSource[], typed: string):
     .filter((each) => each.score > 0)
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .map((each) => each.hit)
+  return blockedLast(hits, isBlocked)
 }

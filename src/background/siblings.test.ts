@@ -5,6 +5,7 @@ import {
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
+  siblingQuickActionCommands,
   siblingQuickActions,
 } from './siblings'
 
@@ -115,6 +116,29 @@ describe('Die fragende Seite: Quick Actions von Linus-Mail', () => {
   it('liefert nichts, wenn Linus-Mail fehlt oder die Frage nicht kennt', async () => {
     expect(await siblingQuickActions(asking({})).load()).toBeNull()
     expect(await siblingQuickActions(asking({ [MAIL]: undefined })).change(change)).toBeNull()
+  })
+})
+
+describe('Die fragende Seite: Quick Actions im Befehlsmenü', () => {
+  const run = { id: 'a-1', windowId: 3, selection: 'abc' }
+
+  it('fragt nur Linus-Mail, für das Fenster des Tabs, und lässt dort ausführen', async () => {
+    const menu = { windowId: 3, selection: 'abc', actions: [] }
+    const ask = asking({ [MAIL]: menu })
+    expect(await siblingQuickActionCommands(ask).load(3)).toEqual(menu)
+    expect(ask).toHaveBeenCalledExactlyOnceWith(MAIL, { type: 'quickActionCommands', windowId: 3 })
+
+    const running = asking({ [MAIL]: { ok: false, message: 'Geht nicht.' } })
+    expect(await siblingQuickActionCommands(running).run(run)).toEqual({
+      ok: false,
+      message: 'Geht nicht.',
+    })
+    expect(running).toHaveBeenCalledExactlyOnceWith(MAIL, { type: 'runQuickAction', ...run })
+  })
+
+  it('zeigt keine, wenn Linus-Mail fehlt oder die Frage nicht kennt', async () => {
+    expect(await siblingQuickActionCommands(asking({})).load(3)).toBeNull()
+    expect(await siblingQuickActionCommands(asking({ [MAIL]: undefined })).load(3)).toBeNull()
   })
 })
 

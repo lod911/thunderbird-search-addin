@@ -10,6 +10,11 @@ import type { LogEntry } from '../core/sync-log'
 import type { Art, Doc } from '../core/types'
 import type { LinusAbout } from '../linus-common/about'
 import type {
+  QuickActionMenu,
+  QuickActionRun,
+  QuickActionRunAnswer,
+} from '../linus-common/quick-action-commands'
+import type {
   QuickActionChange,
   QuickActionsAnswer,
   QuickActionsState,
@@ -236,6 +241,9 @@ export interface Calls {
   changeQuickActions: [QuickActionChange, QuickActionsAnswer | null]
   allCommands: [null, CommandGroup[]]
   runCommand: [{ addonId: string | null; id: string }, boolean]
+  /** Quick Actions von Linus-Mail für die Mails, die im Fenster dieses Tabs markiert sind */
+  quickActionCommands: [null, QuickActionMenu | null]
+  runQuickAction: [QuickActionRun, QuickActionRunAnswer]
   syncLog: [null, LogEntry[]]
   mailView: [{ key: string }, MailView | null]
   search: [SearchParams, SearchResult]
