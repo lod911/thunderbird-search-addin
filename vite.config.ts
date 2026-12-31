@@ -154,8 +154,6 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: ['{src,tests}/**/*.browser.test.{ts,tsx}'],
-          // Alle Dateien teilen sich die echte Zwischenablage; gleichzeitig stören sie sich
-          fileParallelism: false,
           browser: {
             enabled: true,
             provider: playwright(),
