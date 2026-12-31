@@ -87,7 +87,7 @@ Der Dialog «Einstellungen» (Seitenleiste links, je Linus-Add-in eine einklappb
 
 - **Eine Einstellung** wird in `src/core/settings/describe.ts` angemeldet. Sie erscheint im Dialog von Linus-Suche und in den Dialogen der anderen Linus-Add-ins.
 - **Was unter «Über» steht** (Change-Log, Pakete, Vermerk, Lizenz), trägt `src/background/about.ts` zusammen: für den eigenen Dialog und für die Dialoge der anderen Linus-Add-ins. Die Liste der Versionen kommt von GitHub; ohne Netz gilt die eingebaute.
-- **Ein Befehl** wird in `src/core/commands/conversation.ts` (`OWN_COMMANDS`) angemeldet. Das Befehlsmenü (Strg+Umschalt+P) zeigt auch die Befehle der anderen Linus-Add-ins; die Reihenfolge ohne Suchwort rechnet der gemeinsame Baustein (`menuGroups`), beim Tippen steht der beste Treffer zuoberst.
+- **Ein Befehl** wird in `src/core/commands/conversation.ts` (`OWN_COMMANDS`) angemeldet. Das Befehlsmenü (Strg+Umschalt+P) zeigt auch die Befehle der anderen Linus-Add-ins; die Reihenfolge ohne Suchwort rechnet der gemeinsame Baustein (`menuGroups`), beim Tippen steht der beste Treffer zuoberst und ist gewählt.
 
 ## Entwickeln
 
