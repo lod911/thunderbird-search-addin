@@ -33,7 +33,7 @@ export const KEY = {
 } as const
 
 export class SearchClient {
-  private target: 'tab' | 'quick' = 'tab'
+  private target: 'tab' | 'quick' | 'viewer' = 'tab'
 
   constructor(private readonly thunderbird: RunningThunderbird) {}
 
@@ -55,7 +55,9 @@ export class SearchClient {
       const win = mainWindow();
       const browser = target === 'tab'
         ? tabmail().currentTabInfo.browser
-        : quickWindow()?.document.querySelector('browser');
+        : target === 'viewer'
+          ? win.document.querySelector('#linus-mail-viewer-overlay browser')
+          : quickWindow()?.document.querySelector('browser');
       if (!browser) throw new Error('Keine Seite: ' + target);
       const mm = browser.messageManager;
       const topic = 'test:' + Math.random().toString(36).slice(2);
@@ -81,8 +83,17 @@ export class SearchClient {
   }
 
   /** Alles, was sonst den Such-Tab meint, meint in `run` das Schnellfeld */
-  async inQuick<T>(run: () => Promise<T>): Promise<T> {
-    this.target = 'quick'
+  inQuick<T>(run: () => Promise<T>): Promise<T> {
+    return this.within('quick', run)
+  }
+
+  /** Dasselbe für das Overlay von Linus-Mail-Viewer über dem Hauptfenster */
+  inViewer<T>(run: () => Promise<T>): Promise<T> {
+    return this.within('viewer', run)
+  }
+
+  private async within<T>(target: 'quick' | 'viewer', run: () => Promise<T>): Promise<T> {
+    this.target = target
     try {
       return await run()
     } finally {

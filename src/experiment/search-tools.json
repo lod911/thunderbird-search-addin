@@ -115,6 +115,13 @@
         "async": true,
         "description": "Der Bereich, in dem der User steht, für «Direkt Suche»: Mail, Kalender, Aufgaben, Adressbuch oder überall.",
         "parameters": []
+      },
+      {
+        "name": "isViewerInFront",
+        "type": "function",
+        "async": true,
+        "description": "Ob Linus-Mail-Viewer über dem vordersten Fenster liegt; dann gehören ihm die Tasten.",
+        "parameters": []
       }
     ],
     "events": [

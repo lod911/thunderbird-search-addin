@@ -2,12 +2,16 @@
 // Vorschau öffnet das Overlay des Viewers. Der Test läuft nur, wo der Viewer gebaut daneben liegt.
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { addAll } from './data'
-import { KEY, SearchClient } from './search-client'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { bytesAttachment, textAttachment } from '../support/mail-source'
+import { makePdf } from '../support/pdf'
+import { addAll, daysAgo } from './data'
+import { KEY, SearchClient, sleep } from './search-client'
 import { type RunningThunderbird, startThunderbird } from './thunderbird'
 
-const VIEWER = path.resolve(import.meta.dirname, '../../../thunderbird-mail-viewer-addin/dist')
+const VIEWER =
+  process.env.LINUS_VIEWER_DIST ??
+  path.resolve(import.meta.dirname, '../../../thunderbird-mail-viewer-addin/dist')
 const hasViewer = fs.existsSync(path.join(VIEWER, 'manifest.json'))
 
 let thunderbird: RunningThunderbird
@@ -79,5 +83,167 @@ describe.skipIf(!hasViewer)('Anhänge zeigt Linus-Mail-Viewer', () => {
     await client.click('.setd #settings-tab-about')
     await client.waitForText('.setd .abt .apan', 'Based on Linus-Suche')
     await client.click('.setd button[aria-label="Schliessen"]')
+  })
+
+  describe('Tasten bei offenem Viewer', () => {
+    /** Was sich im Hintergrund durch eine Taste ändern könnte */
+    const background = () =>
+      client.chrome<unknown>(`
+        const info = tabmail().currentTabInfo;
+        const about = tabmail().currentAboutMessage;
+        const findbars = [mainWindow().document, about?.document, tabmail().currentAbout3Pane?.document]
+          .flatMap((document) => [...(document?.querySelectorAll('findbar') ?? [])]);
+        return {
+          tab: info.mode.name + ' ' + (info.browser?.currentURI?.spec ?? ''),
+          tabs: tabmail().tabInfo.length,
+          quick: Boolean(quickWindow()),
+          windows: [...Services.wm.getEnumerator(null)].map((win) => win.location.href),
+          findbar: findbars.some((bar) => !bar.hidden),
+        };`)
+
+    const closeViewer = async () => {
+      await client.waitFor('Viewer geschlossen', async () => {
+        if (!(await overlayUrl())) return true
+        await client.keys([KEY.escape])
+        return !(await overlayUrl())
+      })
+    }
+
+    /** Doppelklick auf den einzigen Anhang der Mail im Lesebereich */
+    const openFromMail = async (folder: string) => {
+      await client.readFirstMail(folder)
+      await client.waitFor('Anhang in der Leiste', () =>
+        client.chrome<boolean>(`
+          const about = tabmail().currentAboutMessage;
+          return about.document.getElementById('attachmentName')?.value !== '' &&
+            !about.document.getElementById('attachmentView').collapsed;`),
+      )
+      await client.chrome(`
+        const about = tabmail().currentAboutMessage;
+        // Der Fokus bleibt nicht im Text der Mail: Dort sucht Strg+F ohnehin nicht mit Linus-Suche
+        tabmail().currentAbout3Pane.threadTree.table.body.focus();
+        about.document.getElementById('attachmentName').dispatchEvent(
+          new about.MouseEvent('dblclick', { bubbles: true, cancelable: true, view: about, button: 0, detail: 2 }));`)
+      await client.waitFor('Overlay des Viewers', async () => (await overlayUrl()) || null)
+    }
+
+    const waitForInViewer = (selector: string) =>
+      client.waitFor(`${selector} im Viewer`, () =>
+        client.inViewer(async () => (await client.count(selector)) > 0),
+      )
+
+    const isTypingInPdfSearch = () =>
+      client.inViewer(() =>
+        client.page<boolean>(
+          `return Boolean(content.document.activeElement?.closest('.pdf-search'))`,
+        ),
+      )
+
+    beforeAll(async () => {
+      const base = { from: 'Mira Keller <mira.keller@reisewerk.example>', body: 'Im Anhang.' }
+      await client.addMail('Plan', {
+        ...base,
+        messageId: 'plan@reisewerk.example',
+        subject: 'Der Plan',
+        date: daysAgo(1),
+        attachments: [
+          bytesAttachment(
+            'Plan.pdf',
+            'application/pdf',
+            new TextEncoder().encode(makePdf([['Reiseplan']])),
+          ),
+        ],
+      })
+      await client.addMail('Notiz', {
+        ...base,
+        messageId: 'notiz@reisewerk.example',
+        subject: 'Die Notiz',
+        date: daysAgo(1),
+        attachments: [textAttachment('zettel.txt', 'text/plain', 'Ein Zettel')],
+      })
+      await closeViewer()
+    })
+
+    afterEach(async () => {
+      await client.closeQuick()
+      await closeViewer()
+    })
+
+    it('Strg+F öffnet sofort nach dem Doppelklick die Suchleiste des PDFs, nicht Linus-Suche', async () => {
+      await openFromMail('Plan')
+      await waitForInViewer('.preview-note, .pdf')
+      const before = await background()
+
+      await client.keys(['f'], [KEY.control])
+
+      await client.waitFor('Suchleiste des PDFs mit Fokus', isTypingInPdfSearch)
+      expect(await background()).toEqual(before)
+    })
+
+    it('Strg+F wirkt auch nach einem Klick auf einen Knopf der Leiste', async () => {
+      await openFromMail('Plan')
+      await waitForInViewer('.pdf-page canvas')
+      const before = await background()
+      await client.inViewer(() =>
+        client.page(`content.document.querySelector('[data-act="save"]').focus()`),
+      )
+
+      await client.keys(['f'], [KEY.control])
+
+      await client.waitFor('Suchleiste des PDFs mit Fokus', isTypingInPdfSearch)
+      expect(await background()).toEqual(before)
+    })
+
+    it('Strg+F wirkt auch, wenn der Viewer aus Linus-Suche geöffnet ist', async () => {
+      await client.chrome(`tabmail().switchToTab(tabmail().tabInfo.find(isSearchTab));`)
+      await client.waitForSearchTab()
+      await client.search('offerte art:mail')
+      await client.click('.row.entry', 'Offerte Albanien-Reise')
+      await client.waitForText('.preview button.file', 'Offerte-Albanien.pdf')
+      await client.mouse('.preview button.file', 'dblclick', 'Offerte-Albanien.pdf')
+      await client.waitFor('Overlay des Viewers', async () => (await overlayUrl()) || null)
+      await waitForInViewer('.pdf-page canvas')
+      const before = await background()
+
+      await client.keys(['f'], [KEY.control])
+
+      await client.waitFor('Suchleiste des PDFs mit Fokus', isTypingInPdfSearch)
+      expect(await background()).toEqual(before)
+    })
+
+    it('die übrigen Tasten der Suche tun im Hintergrund nichts, auch nicht bei einer Textdatei', async () => {
+      await openFromMail('Notiz')
+      await waitForInViewer('.preview-body')
+      const before = await background()
+
+      const presses: [name: string, key: string, held: string[]][] = [
+        ['Strg+F', 'f', [KEY.control]],
+        ['Strg+Umschalt+F', 'F', [KEY.control, KEY.shift]],
+        ['Strg+K', 'k', [KEY.control]],
+        ['Strg+Umschalt+K', 'K', [KEY.control, KEY.shift]],
+        ['Strg+Umschalt+Leertaste', ' ', [KEY.control, KEY.shift]],
+      ]
+      for (const [name, key, held] of presses) {
+        await client.keys([key], held)
+        // Fenster kämen erst nach einem Weg über das Hintergrundskript
+        await sleep(1000)
+        expect(await background(), name).toEqual(before)
+      }
+      expect(await overlayUrl()).not.toBe('')
+    })
+
+    it('nach dem Schliessen öffnen die Tasten wieder Linus-Suche', async () => {
+      await openFromMail('Notiz')
+      await closeViewer()
+      await client.selectFirstMail('Notiz')
+
+      await client.keys([' '], [KEY.control, KEY.shift])
+      await client.waitFor('Direkt Suche', () => client.isQuickOpen())
+      await client.closeQuick()
+
+      await client.selectFirstMail('Notiz')
+      await client.keys(['f'], [KEY.control])
+      await client.waitForSearchTab()
+    })
   })
 })

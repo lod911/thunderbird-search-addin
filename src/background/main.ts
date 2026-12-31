@@ -286,10 +286,16 @@ tb.searchTools.onFind.addListener((place) => {
 tb.searchTools.onQuick.addListener((details) => {
   safely('Schnellfeld', () => openQuick(details))
 })
+const COMMAND_RUN: Record<string, () => Promise<void>> = {
+  'quick-search': () => openQuick(),
+  'new-search-tab': OWN_RUN['new-tab'],
+  'open-search': openSearchHere,
+}
 tb.commands.onCommand.addListener((command) => {
-  if (command === 'quick-search') safely('Schnellfeld', () => openQuick())
-  if (command === 'new-search-tab') safely('Such-Tab', OWN_RUN['new-tab'])
-  if (command === 'open-search') safely('Such-Tab', openSearchHere)
+  safely('Tastenkürzel', async () => {
+    if (await tb.searchTools.isViewerInFront()) return
+    await COMMAND_RUN[command]?.()
+  })
 })
 
 // ---------- Gespräche mit den anderen Linus-Add-ins ----------

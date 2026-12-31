@@ -175,6 +175,12 @@ function linusPlaceOf(info) {
     : { area: 'calendar', label: 'Linus-Kalender' }
 }
 
+/**
+ * Liegt das Overlay von Linus-Mail-Viewer über dem Fenster? Dann gehören die Tasten ihm: Strg+F
+ * sucht im gezeigten PDF, und dahinter geht nichts auf.
+ */
+const isUnderViewer = (win) => Boolean(win?.document.getElementById('linus-mail-viewer-overlay'))
+
 /** «Ctrl+Shift+Space», wie Thunderbird das Kürzel eines Befehls nennt, gegen einen Tastendruck */
 function matchesKey(event, shortcut) {
   if (!shortcut) return false
@@ -407,6 +413,7 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
 
   onKeyDown = (event) => {
     const win = event.currentTarget
+    if (isUnderViewer(win)) return
     const { chrome } = this
     const isAccel = AppConstants.platform === 'macosx' ? event.metaKey : event.ctrlKey
     const letter = event.key.toLowerCase()
@@ -743,6 +750,10 @@ var searchTools = class extends ExtensionCommon.ExtensionAPI {
         },
         async quickPlace() {
           return quickPlaceOf(mainWindow())
+        },
+        // Tastenkürzel von Add-ins löst Thunderbird selbst aus, an `onKeyDown` vorbei
+        async isViewerInFront() {
+          return isUnderViewer(Services.wm.getMostRecentWindow(null))
         },
         onQuick: new ExtensionCommon.EventManager({
           context,

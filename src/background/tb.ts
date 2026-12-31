@@ -245,6 +245,8 @@ export interface Tb {
     focusTab(tabId: number): Promise<boolean>
     setChrome(options: ChromeOptions): Promise<void>
     quickPlace(): Promise<QuickPlace>
+    /** Liegt Linus-Mail-Viewer über dem vordersten Fenster? Dann gehören ihm die Tasten */
+    isViewerInFront(): Promise<boolean>
     onQuick: TbEvent<(details: QuickDetails) => void>
     onFind: TbEvent<(place: Place) => void>
     onCalendarChanged: TbEvent<() => void>
