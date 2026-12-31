@@ -5,6 +5,7 @@ import {
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
+  siblingQuickActions,
 } from './siblings'
 
 const MAIL = 'mail-addin@lod911'
@@ -94,6 +95,26 @@ describe('Die fragende Seite: «Über» der anderen Linus-Add-ins', () => {
     const ask = asking({})
     expect(await loadSiblingAbout(ask, 'fremd@example.com')).toBeNull()
     expect(ask).not.toHaveBeenCalled()
+  })
+})
+
+describe('Die fragende Seite: Quick Actions von Linus-Mail', () => {
+  const state = { accounts: [], actions: [] }
+  const change = { kind: 'remove', id: 'a-1' } as const
+
+  it('fragt immer Linus-Mail', async () => {
+    const ask = asking({ [MAIL]: state })
+    expect(await siblingQuickActions(ask).load()).toEqual(state)
+    expect(ask).toHaveBeenCalledExactlyOnceWith(MAIL, { type: 'quickActions' })
+
+    const changing = asking({ [MAIL]: { state, problem: 'gone' } })
+    expect(await siblingQuickActions(changing).change(change)).toEqual({ state, problem: 'gone' })
+    expect(changing).toHaveBeenCalledExactlyOnceWith(MAIL, { type: 'changeQuickActions', change })
+  })
+
+  it('liefert nichts, wenn Linus-Mail fehlt oder die Frage nicht kennt', async () => {
+    expect(await siblingQuickActions(asking({})).load()).toBeNull()
+    expect(await siblingQuickActions(asking({ [MAIL]: undefined })).change(change)).toBeNull()
   })
 })
 

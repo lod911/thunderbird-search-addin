@@ -1,6 +1,7 @@
 import { render } from 'preact'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LinusAbout } from '../linus-common/about'
+import type { QuickActionsState } from '../linus-common/quick-actions'
 import type { SettingsGroup, Status } from '../shared/protocol'
 import type { Client } from '../ui/client'
 import '../ui/base.css'
@@ -99,6 +100,20 @@ const calendar = (view = 'week'): SettingsGroup => ({
   ],
 })
 
+const QUICK_ACTIONS: QuickActionsState = {
+  accounts: [{ id: 'office', name: 'Büro', folders: [{ path: '/Archiv', name: 'Archiv' }] }],
+  actions: [
+    {
+      id: 'a',
+      name: 'Ablegen',
+      color: '#1f6feb',
+      accountId: 'office',
+      folderPath: '/Archiv',
+      folderName: 'Archiv',
+    },
+  ],
+}
+
 const status = {
   state: 'bereit',
   waitsFor: null,
@@ -138,6 +153,8 @@ async function show(groups: SettingsGroup[] = [own(), calendar()]) {
       if (addonId === null) return aboutOf('Linus-Suche', '9.8.7')
       return addonId === CALENDAR ? aboutOf('Linus-Kalender', '1.7.0') : null
     }
+    if (name === 'quickActions') return QUICK_ACTIONS
+    if (name === 'changeQuickActions') return { state: { ...QUICK_ACTIONS, actions: [] } }
     return null
   })
   const onSync = vi.fn()
@@ -287,6 +304,37 @@ describe('Einstellungen im Such-Tab: der gemeinsame Dialog', () => {
     $('#about-tab-changelog')?.click()
     await settled()
     expect($('.abt .apan')?.textContent).toContain('Neu in Linus-Kalender')
+  })
+
+  it('zeigt und ändert die Quick Actions in der Gruppe von Linus-Mail', async () => {
+    const mail: SettingsGroup = {
+      addonId: 'mail-addin@lod911',
+      name: 'Linus-Mail',
+      subgroup: 'Linus-Editor',
+      quickActions: true,
+      sections: calendar().sections,
+    }
+    const { call } = await show([own(), mail])
+    expect($$('.setn .tabs > button').map((each) => each.textContent)).toEqual([
+      'Linus-Suche',
+      'Bedienung',
+      'Aussehen',
+      'Abgleich',
+      'Über',
+      'Linus-Mail',
+      'Linus-Editor',
+      'Allgemein',
+      'Quick Actions',
+      'Über',
+    ])
+    tab('Quick Actions').click()
+    await settled()
+    expect($('[data-action="a"] .t')?.textContent).toBe('AblegenArchiv')
+    $('[data-remove="a"]')?.click()
+    await settled()
+    expect(call).toHaveBeenCalledWith('changeQuickActions', { kind: 'remove', id: 'a' })
+    expect($('[data-action="a"]')).toBeNull()
+    expect($('[data-act="undo"]')).not.toBeNull()
   })
 
   it('zeigt ohne andere Add-ins nur die eigene Gruppe', async () => {

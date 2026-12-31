@@ -33,6 +33,7 @@ import {
   loadSiblingCommands,
   loadSiblingSettings,
   runSiblingCommand,
+  siblingQuickActions,
 } from './siblings'
 import { Store } from './store'
 import { type Place, type QuickDetails, type QuickPlace, type TbPort, tb } from './tb'
@@ -72,6 +73,10 @@ tb.commands.onChanged?.addListener(() => safely('Tastenkürzel', applyChrome))
 
 const askAddon: AskAddon = (addonId, message) =>
   withTimeout(tb.runtime.sendMessage(addonId, message), ASK_MS)
+// Ohne `ASK_MS`: Für die Quick Actions gilt die längere Frist des Gesprächs selbst
+const quickActions = siblingQuickActions((addonId, message) =>
+  tb.runtime.sendMessage(addonId, message),
+)
 
 const store = await Store.open()
 const indexer = new Indexer(tb, store, settings)
@@ -359,6 +364,8 @@ const handlers: Handlers = {
     return ownSettings()
   },
   about: ({ addonId }) => (addonId === null ? describeSelf() : loadSiblingAbout(askAddon, addonId)),
+  quickActions: () => quickActions.load(),
+  changeQuickActions: (change) => quickActions.change(change),
   allCommands: async () => [
     { addonId: null, name: ownName(), commands: OWN_COMMANDS },
     ...(await loadSiblingCommands(askAddon)),

@@ -91,9 +91,7 @@ const EXTRAS: ExtraSection[] = [
 ]
 
 const asSibling = (group: SettingsGroup | null | undefined): SiblingSettings | null =>
-  group && group.addonId !== null
-    ? { addonId: group.addonId, name: group.name, sections: group.sections }
-    : null
+  group && group.addonId !== null ? { ...group, addonId: group.addonId } : null
 
 export function SettingsDialog({ client, status, onSync, onClose, asPage = false }: SettingsProps) {
   const [own, setOwn] = useState<SettingsGroup | null>(null)
@@ -117,6 +115,10 @@ export function SettingsDialog({ client, status, onSync, onClose, asPage = false
       setSetting: async (addonId, key, value) =>
         asSibling(await client.call('changeSetting', { addonId, key, value })),
       about: (addonId) => client.call('about', { addonId }),
+      quickActions: {
+        load: () => client.call('quickActions', null),
+        change: (change) => client.call('changeQuickActions', change),
+      },
     }),
     [client, all],
   )

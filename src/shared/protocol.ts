@@ -4,11 +4,16 @@ import type { LinusCommand } from '../core/commands/conversation'
 import type { ColumnFilter, FacetGroup, GroupKey, Reason, Sort } from '../core/engine'
 import type { Needle, Piece } from '../core/fuzzy'
 import type { CriterionKey } from '../core/query'
-import type { SettingSection } from '../core/settings/conversation'
+import type { SiblingSettings } from '../core/settings/conversation'
 import type { Suggestion } from '../core/suggest'
 import type { LogEntry } from '../core/sync-log'
 import type { Art, Doc } from '../core/types'
 import type { LinusAbout } from '../linus-common/about'
+import type {
+  QuickActionChange,
+  QuickActionsAnswer,
+  QuickActionsState,
+} from '../linus-common/quick-actions'
 
 export const PORT_NAME = 'linus-suche'
 
@@ -198,10 +203,8 @@ export interface AccountInfo {
 }
 
 /** Die Einstellungen eines Add-ins, wie der Dialog sie zeichnet; `addonId` null: Linus-Suche */
-export interface SettingsGroup {
+export interface SettingsGroup extends Omit<SiblingSettings, 'addonId'> {
   addonId: string | null
-  name: string
-  sections: SettingSection[]
 }
 
 /** Die Befehle eines Add-ins für das Befehlsmenü; `addonId` null: Linus-Suche */
@@ -228,6 +231,9 @@ export interface Calls {
   ]
   /** Was ein Linus-Add-in unter «Über» von sich sagt; `addonId: null`: Linus-Suche selbst */
   about: [{ addonId: string | null }, LinusAbout | null]
+  /** Konten, Ordner und Quick Actions von Linus-Mail; `null`: Es antwortet nicht */
+  quickActions: [null, QuickActionsState | null]
+  changeQuickActions: [QuickActionChange, QuickActionsAnswer | null]
   allCommands: [null, CommandGroup[]]
   runCommand: [{ addonId: string | null; id: string }, boolean]
   syncLog: [null, LogEntry[]]

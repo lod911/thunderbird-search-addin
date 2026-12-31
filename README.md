@@ -79,7 +79,7 @@ Die Linus-Add-ins sprechen über `runtime.sendMessage` miteinander, nur unterein
 | `{ type: 'runCommand', id }` | `{ ok }`; Befehle: `search`, `quick`, `new-tab`, `settings` |
 | `{ type: 'about' }` | `{ name, version, copyright, repository, licenseNote, notice, license, changelog, libraries }`: was unter «Über» steht |
 
-Linus-Suche fragt ihrerseits: die anderen nach ihren Einstellungen, Befehlen und dem, was unter «Über» steht, Linus-Kalender mit `{ type: 'showItem', calendarId, id, target }`, einen Termin oder eine Aufgabe zu zeigen, und Linus-Mail-Viewer mit `{ type: 'showAttachment', folderId, headerMessageId, partName, name }`, einen Anhang zu zeigen. Antwortet niemand, zeigt Thunderbird den Eintrag selbst.
+Linus-Suche fragt ihrerseits: die anderen nach ihren Einstellungen, Befehlen und dem, was unter «Über» steht, Linus-Mail mit `{ type: 'quickActions' }` nach den Quick Actions samt Konten und Ordnern und mit `{ type: 'changeQuickActions', change }`, eine davon anzulegen, zu ändern, zu löschen oder zurückzuholen, Linus-Kalender mit `{ type: 'showItem', calendarId, id, target }`, einen Termin oder eine Aufgabe zu zeigen, und Linus-Mail-Viewer mit `{ type: 'showAttachment', folderId, headerMessageId, partName, name }`, einen Anhang zu zeigen. Antwortet niemand, zeigt Thunderbird den Eintrag selbst.
 
 ### Einstellungen und Befehle anmelden
 
