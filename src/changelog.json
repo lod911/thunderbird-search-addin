@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.6.0",
+    "version": "0.6.1",
     "date": "2026-12-31",
     "changes": [
       "Quick Actions von Linus-Mail lassen sich in den Einstellungen kopieren, auch in ein anderes Konto. Name und Farbe sind übernommen; gibt es den Zielordner auch dort, ist er schon gewählt.",
