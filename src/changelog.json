@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.5.0",
+    "date": "2026-12-31",
+    "changes": [
+      "Die Quick Actions von Linus-Mail (ab 2.3.0) lassen sich auch in den Einstellungen von Linus-Suche anlegen, bearbeiten und löschen.",
+      "Im Befehlsmenü stehen die Quick Actions als «Quick Action: Name». Sie wirken auf die Mails, die im Fenster markiert sind; ist keine markiert, sind sie grau und nennen den Grund.",
+      "Geändert: In den Einstellungen heisst die Gruppe «Linus-Editor» jetzt «Linus-Mail».",
+      "Geändert: Im Befehlsmenü ist zu Beginn nichts gewählt. Enter führt nur noch aus, was mit den Pfeiltasten gewählt ist; ein Klick geht wie bisher direkt."
+    ]
+  },
+  {
     "version": "0.4.0",
     "date": "2026-12-27",
     "changes": [

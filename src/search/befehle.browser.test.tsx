@@ -121,11 +121,11 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
       '[Linus-Kalender]',
       'Neuer Termin',
     ])
-    // Keine Vorauswahl (Q18)
+    // Keine Vorauswahl
     expect(menu.active()).toBeUndefined()
   })
 
-  it('tut mit Enter nichts, solange keine Zeile gewählt ist (Q18)', async () => {
+  it('tut mit Enter nichts, solange keine Zeile gewählt ist', async () => {
     const first = await show()
     await first.run('Neuer Termin')
 
@@ -143,7 +143,7 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     expect(menu.host.querySelector('.cmdlist')).not.toBeNull()
   })
 
-  it('wählt mit dem Pfeil nach oben zuerst die letzte Zeile; nach dem Tippen ist nichts gewählt (Q18)', async () => {
+  it('wählt mit dem Pfeil nach oben zuerst die letzte Zeile; nach dem Tippen ist nichts gewählt', async () => {
     const menu = await show()
 
     await menu.key('ArrowUp')
@@ -158,7 +158,7 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     expect(menu.active()).toBeUndefined()
   })
 
-  it('tut mit Enter auch dann nichts, wenn die Maus über einer Zeile steht (Q18)', async () => {
+  it('tut mit Enter auch dann nichts, wenn die Maus über einer Zeile steht', async () => {
     const menu = await show()
     await afterArrival()
 
@@ -172,7 +172,7 @@ describe('Befehlsmenü von Linus-Suche ohne Suchwort', () => {
     await mouseAway()
   })
 
-  it('behält die mit den Pfeiltasten gewählte Zeile, wenn die Maus sich bewegt (Q18)', async () => {
+  it('behält die mit den Pfeiltasten gewählte Zeile, wenn die Maus sich bewegt', async () => {
     const menu = await show()
     await afterArrival()
     await menu.key('ArrowDown')

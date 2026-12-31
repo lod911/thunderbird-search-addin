@@ -218,7 +218,7 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
     expect(menu.runs).toEqual([{ id: 'b', windowId: 7, selection: 'abc123' }])
   })
 
-  it('überspringen gesperrt den ersten Pfeil nach unten (Q18)', async () => {
+  it('überspringen gesperrt den ersten Pfeil nach unten', async () => {
     const menu = await show()
     menu.row('Quick Action: Offerten').click()
     await settled()
@@ -235,7 +235,7 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
     expect(blockedFirst.chosen()).toBe('Suche …')
   })
 
-  it('laufen mit Enter nicht, wenn nur die Maus über ihnen steht (Q18)', async () => {
+  it('laufen mit Enter nicht, wenn nur die Maus über ihnen steht', async () => {
     const menu = await show()
     // Bis die kurze Sperre vorbei ist, die auf nachkommende Zeilen folgt
     await new Promise((resolve) => setTimeout(resolve, 600))
@@ -250,7 +250,7 @@ describe('Quick Actions im Befehlsmenü von Linus-Suche', () => {
     await mouseAway()
   })
 
-  it('kommen sie spät, ist das Menü schon da und weiterhin keine Zeile gewählt (Q18)', async () => {
+  it('kommen sie spät, ist das Menü schon da und weiterhin keine Zeile gewählt', async () => {
     const menu = await showBefore()
     expect(menu.titles()).toEqual(['Suche …', 'Neue Mail im Linus-Editor'])
     expect(menu.chosen()).toBeUndefined()

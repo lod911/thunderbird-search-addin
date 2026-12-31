@@ -325,7 +325,7 @@ export function CommandMenu({ client, local, onMessage, onClose }: CommandsProps
   const shown = typed.trim() ? null : groupCommands(sources, recent)
   const hits = shown ? shown.flatMap((group) => group.hits) : filterCommands(sources, typed)
   const places = new Map(hits.map((hit, i) => [hit, i]))
-  // Keine Vorauswahl (Q18): `at` ist -1, bis der User eine Zeile gewählt hat
+  // Keine Vorauswahl: `at` ist -1, bis der User eine Zeile gewählt hat
   const { index: at, step, reset, hold, rowEvents } = useMenuChoice(hits, { keyOf, isBlocked })
 
   useEffect(() => {

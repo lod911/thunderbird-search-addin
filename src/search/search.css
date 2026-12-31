@@ -1126,7 +1126,7 @@ ol.log .what {
   padding: 5px 14px;
   cursor: default;
 }
-/* Die Maus hebt nur hervor; gewählt wird mit den Pfeiltasten (Q18) */
+/* Die Maus hebt nur hervor; gewählt wird mit den Pfeiltasten */
 .cmdlist .it:hover {
   background: var(--hover);
 }
